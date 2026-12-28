@@ -1,0 +1,11 @@
+# Wally installs and editor output
+/Packages/
+/ServerPackages/
+/DevPackages/
+/sourcemap.json
+
+# Generated place and Roblox Studio locks
+/DrawingGame.rbxl
+/DrawingGame.rbxlx
+*.rbxl.lock
+*.rbxlx.lock

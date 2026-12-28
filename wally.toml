@@ -1,0 +1,11 @@
+[package]
+name = "hembegur/drawing-game"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+private = true
+
+[dependencies]
+Hitbox = "breezy1214/hitbox@=4.1.3"
+
+[server-dependencies]
