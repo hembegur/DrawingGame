@@ -4,7 +4,7 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
-local SwordController = require(script.Parent.Parent.Controllers.SwordController)
+local WeaponService = require(script.Parent.WeaponService)
 local Cutout = require(script.Cutout)
 local Outline = require(script.Outline)
 local Eraser = require(script.Eraser)
@@ -16,7 +16,7 @@ local DrawService = {}
 DrawService.__index = DrawService
 
 export type DrawService = typeof(setmetatable({} :: {
-	_sword: SwordController.Controller,
+	_weapons: WeaponService.WeaponService,
 	_mode: View.Mode,
 	_crop: Outline.Crop?,
 	_previewItem: Cutout.Item?,
@@ -37,10 +37,10 @@ export type DrawService = typeof(setmetatable({} :: {
 	_touchControls: boolean?,
 }, DrawService))
 
-function DrawService.new(sword: SwordController.Controller): DrawService
+function DrawService.new(weapons: WeaponService.WeaponService): DrawService
 	local view = View.new()
 	return setmetatable({
-		_sword = sword,
+		_weapons = weapons,
 		_mode = "Draw" :: View.Mode,
 		_crop = nil,
 		_previewItem = nil,
@@ -220,7 +220,7 @@ function DrawService.Start(self: DrawService)
 	local function hold()
 		local item = self._saved
 		if item and Players.LocalPlayer.Character then
-			self._sword:Equip(item)
+			self._weapons:Equip(item)
 			self:_show("Hold")
 		end
 	end
@@ -237,7 +237,7 @@ function DrawService.Start(self: DrawService)
 	end)
 	action(view.Reopen, function()
 		-- Keep the last confirmed snapshot available until the next Equip.
-		self._sword:Stow()
+		self._weapons:Stow()
 		self:_show("Draw")
 	end)
 	action(view.Length, function()
@@ -339,6 +339,7 @@ function DrawService.Start(self: DrawService)
 	self:_refresh()
 	self._touchControls = GuiService.TouchControlsEnabled
 	GuiService.TouchControlsEnabled = false
+	view.Screen.Enabled = true
 end
 
 function DrawService.Destroy(self: DrawService)

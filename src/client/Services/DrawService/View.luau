@@ -41,7 +41,7 @@ function View.new()
 	local radii: { number } = {}
 	for i, name in { "Radius2", "Radius6", "Radius15" } do
 		sizes[i] = button(controls, name)
-		radii[i] = sizes[i]:GetAttribute("Radius")
+		radii[i] = sizes[i]:GetAttribute("Radius") :: number
 	end
 	local colors: { TextButton } = {}
 	local inks: { Color3 } = {}

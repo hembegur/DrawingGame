@@ -2,13 +2,13 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Application = require(ReplicatedStorage.Shared.Framework.Application)
-local SwordController = require(script.Parent.Controllers.SwordController)
+local WeaponService = require(script.Parent.Services.WeaponService)
 local DrawService = require(script.Parent.Services.DrawService)
 
-local sword = SwordController.new()
+local weapons = WeaponService.new()
 local app = Application.start({
-	sword,
-	DrawService.new(sword),
+	weapons,
+	DrawService.new(weapons),
 })
 
 script.Destroying:Connect(function()

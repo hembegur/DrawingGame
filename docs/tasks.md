@@ -1,11 +1,8 @@
-# Client drawing prototype
+Note:
+The project in vscode is only for script, everything else should be directly in studio, do not modify default.project.json
 
-- [x] Connect to Roblox Studio MCP.
-- [x] Create the client service folder at `src/client/Services/DrawService/`.
-- [x] Add Painting, Pen and Eraser classes managed by DrawService.
-- [x] Build a simple client-only drawing experience for mouse and touch.
 
-- [x] Convert DrawService to a Rojo folder module and add holdable cutouts.
-
-The Rojo build, strict Luau checks and Studio cutout playtest passed.
-See [the playtest steps](../README.md#hold-a-cutout).
+Create WeaponService in both client and server, create Sword class in WeaponService/Weapons. 
+Create separate skill scripts in Sword class.
+Make Focused Slash mesh white.
+Delete the current sword spin effect script. use sword animations, vfx in replicated storage (make new independant effect script using the new vfx, ignore SimpleSquareEffect).

@@ -4,14 +4,14 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local Sword = require(ReplicatedStorage.Shared.Sword)
-local Effects = require(script.Parent.SwordEffects)
-local Cutout = require(script.Parent.Parent.Services.DrawService.Cutout)
+local Sword = require(script.Weapons.Sword)
+local moveset = require(ReplicatedStorage.Shared.Sword)
+local Cutout = require(script.Parent.DrawService.Cutout)
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage.SwordAction
-local SwordController = {}
-SwordController.__index = SwordController
+local WeaponService = {}
+WeaponService.__index = WeaponService
 
 type Action = "M1" | "Spin" | "Slash"
 local actions: { Action } = { "M1", "Spin", "Slash" }
@@ -42,20 +42,19 @@ local function buildHud()
 	return screen, buttons
 end
 
-export type Controller = typeof(setmetatable({} :: {
+export type WeaponService = typeof(setmetatable({} :: {
 	_screen: ScreenGui,
 	_buttons: { [string]: TextButton },
 	_context: InputContext,
 	_item: Cutout.Item?,
 	_active: Tool?,
 	_visual: MeshPart?,
-	_next: { [string]: number },
-	_locked: number,
+	_sword: Sword.Sword,
 	_connections: { RBXScriptConnection },
 	_equipConnections: { RBXScriptConnection },
-}, SwordController))
+}, WeaponService))
 
-function SwordController.new(): Controller
+function WeaponService.new(): WeaponService
 	local screen, buttons = buildHud()
 	local context = Instance.new("InputContext")
 	context.Name = "SwordInputs"
@@ -67,34 +66,34 @@ function SwordController.new(): Controller
 		_item = nil,
 		_active = nil,
 		_visual = nil,
-		_next = {} :: { [string]: number },
-		_locked = 0,
+		_sword = Sword.new(),
 		_connections = {} :: { RBXScriptConnection },
 		_equipConnections = {} :: { RBXScriptConnection },
-	}, SwordController)
+	}, WeaponService)
 end
 
-function SwordController._attack(self: Controller, action: Action)
+function WeaponService._attack(self: WeaponService, action: Action)
 	local now = workspace:GetServerTimeNow()
 	if not self._active or self._active.Parent ~= player.Character or UserInputService:GetFocusedTextBox() then return end
-	if now < self._locked or now < (self._next[action] or 0) then return end
+	if self._sword:Remaining(action, now) > 0 then return end
 	remote:FireServer(action)
 end
 
-function SwordController._refresh(self: Controller)
+function WeaponService._refresh(self: WeaponService)
 	local now = workspace:GetServerTimeNow()
 	for _, action in actions do
-		local remaining = math.max(self._locked, self._next[action] or 0) - now
+		local remaining = self._sword:Remaining(action, now)
 		local button = self._buttons[action]
 		local label = if remaining > 0 then string.format("%.1f", remaining) else keys[action]
-		button.Text = `{label}   {Sword.Moves[action].Name}`
+		button.Text = `{label}   {moveset.Moves[action].Name}`
 		button.BackgroundColor3 = if remaining > 0 then Color3.fromHex("625F75")
 			elseif action == "M1" then Color3.fromHex("302C56") else Color3.fromHex("6551D9")
 	end
 end
 
-function SwordController._deactivate(self: Controller)
+function WeaponService._deactivate(self: WeaponService)
 	self._active = nil
+	self._sword:Stow()
 	self._screen.Enabled = false
 	self._context.Enabled = false
 	if self._visual then
@@ -103,9 +102,12 @@ function SwordController._deactivate(self: Controller)
 	end
 end
 
-function SwordController.Equip(self: Controller, item: Cutout.Item)
+function WeaponService.Equip(self: WeaponService, item: Cutout.Item)
 	local character = player.Character
 	if not character then return end
+	if self._item then
+		self:Stow()
+	end
 	-- Replace the client preview with the server's Sword. Keep its image and
 	-- mesh alive in the saved snapshot so the player can reopen the editor.
 	item.Tool.Parent = nil
@@ -113,8 +115,9 @@ function SwordController.Equip(self: Controller, item: Cutout.Item)
 	local function attach()
 		if self._active or self._item ~= item then return end
 		local tool = character:FindFirstChild("Sword")
-		local handle = tool and tool:FindFirstChild("Handle")
-		if not tool or not tool:IsA("Tool") or not handle or not handle:IsA("BasePart") then return end
+		if not tool or not tool:IsA("Tool") or not tool:GetAttribute("DrawingWeapon") then return end
+		local handle = tool:FindFirstChild("Handle")
+		if not handle or not handle:IsA("BasePart") then return end
 		self._active = tool
 		local visual = item.Handle:Clone()
 		visual.Name = "Artwork"
@@ -126,29 +129,38 @@ function SwordController.Equip(self: Controller, item: Cutout.Item)
 		weld.Parent = visual
 		self._visual = visual
 		visual.Parent = tool
+		self._sword:Equip(character)
 		self:_refresh()
 		self._screen.Enabled = true
 		self._context.Enabled = true
 	end
 	table.insert(self._equipConnections, character.DescendantAdded:Connect(function(child)
-		if child.Name == "Sword" or child.Name == "Handle" then attach() end
+		if child.Name == "Sword" or child.Name == "Handle" then
+			attach()
+		end
 	end))
 	table.insert(self._equipConnections, character.ChildRemoved:Connect(function(child)
-		if child == self._active then self:_deactivate() end
+		if child == self._active then
+			self:_deactivate()
+		end
 	end))
 	remote:FireServer("Equip")
 	attach()
 end
 
-function SwordController.Stow(self: Controller)
-	for _, connection in self._equipConnections do connection:Disconnect() end
+function WeaponService.Stow(self: WeaponService)
+	for _, connection in self._equipConnections do
+		connection:Disconnect()
+	end
 	table.clear(self._equipConnections)
 	self:_deactivate()
-	if self._item then remote:FireServer("Stow") end
+	if self._item then
+		remote:FireServer("Stow")
+	end
 	self._item = nil
 end
 
-function SwordController.Start(self: Controller)
+function WeaponService.Start(self: WeaponService)
 	local function bind(action: Action, codes: { Enum.KeyCode })
 		local input = Instance.new("InputAction")
 		input.Name = action
@@ -158,14 +170,18 @@ function SwordController.Start(self: Controller)
 			binding.KeyCode = code
 			binding.Parent = input
 		end
-		input.Pressed:Connect(function() self:_attack(action) end)
+		input.Pressed:Connect(function()
+			self:_attack(action)
+		end)
 		input.Parent = self._context
 	end
 	bind("M1", { Enum.KeyCode.ButtonR2 })
 	bind("Spin", { Enum.KeyCode.Q, Enum.KeyCode.ButtonX })
 	bind("Slash", { Enum.KeyCode.E, Enum.KeyCode.ButtonY })
 	for _, action in actions do
-		self._buttons[action].Activated:Connect(function() self:_attack(action) end)
+		self._buttons[action].Activated:Connect(function()
+			self:_attack(action)
+		end)
 	end
 	self._context.Parent = ReplicatedStorage
 	self._screen.Parent = player:WaitForChild("PlayerGui")
@@ -185,16 +201,10 @@ function SwordController.Start(self: Controller)
 					remote:FireServer("Equip")
 				end
 			end)
-			return
-		end
-		Effects.play(action, character, started, origin, length)
-		if character ~= player.Character then return end
-		if action == "SpinEnd" then
-			self._locked = 0
+		elseif action == "SpinEnd" then
+			self._sword:EndSpin(character)
 		else
-			local move = Sword.Moves[action]
-			self._next[action] = started + move.Cooldown
-			self._locked = started + (if action == "Spin" then Sword.Spin.Duration else Sword.Recovery)
+			self._sword:Play(action, character, started, origin, length)
 		end
 	end))
 	local lastUpdate = 0
@@ -206,16 +216,18 @@ function SwordController.Start(self: Controller)
 	end))
 	connect(player.CharacterRemoving:Connect(function()
 		self:Stow()
-		table.clear(self._next)
-		self._locked = 0
+		self._sword:Reset()
 	end))
 end
 
-function SwordController.Destroy(self: Controller)
+function WeaponService.Destroy(self: WeaponService)
 	self:Stow()
-	for _, connection in self._connections do connection:Disconnect() end
+	for _, connection in self._connections do
+		connection:Disconnect()
+	end
+	self._sword:Destroy()
 	self._screen:Destroy()
 	self._context:Destroy()
 end
 
-return SwordController
+return WeaponService

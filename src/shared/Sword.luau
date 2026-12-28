@@ -8,7 +8,6 @@ local Sword = {
 		Damage = 10,
 		Cooldown = 0.45,
 		Box = Vector3.new(6, 5, 6),
-		AnimationId = "",
 	},
 	Spin = {
 		Name = "Sword Spin",
@@ -18,7 +17,6 @@ local Sword = {
 		Pulses = 3,
 		Radius = 7,
 		SpeedMultiplier = 1.5,
-		AnimationId = "",
 	},
 	Slash = {
 		Name = "Focused Slash",
@@ -28,7 +26,6 @@ local Sword = {
 		Range = 72,
 		Width = 8,
 		Height = 4,
-		AnimationId = "",
 	},
 }
 
