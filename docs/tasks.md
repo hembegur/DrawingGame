@@ -2,7 +2,9 @@ Note:
 The project in vscode is only for script, everything else should be directly in studio, do not modify default.project.json
 
 
-Create WeaponService in both client and server, create Sword class in WeaponService/Weapons. 
-Create separate skill scripts in Sword class.
-Make Focused Slash mesh white.
-Delete the current sword spin effect script. use sword animations, vfx in replicated storage (make new independant effect script using the new vfx, ignore SimpleSquareEffect).
+When doing m1 with sword, the effect is in the wrong direction (need to rotate 180 degree). Make the slash effect attached to the player CFrame so it retains being in front of player.
+
+For the sketching gui: 
++ move tool bar to the left of the screen
++ add tools listed in the DrawTools. for the gamepass just make everything available right now (but make sure it's easier to implement gamepass in the future)
+

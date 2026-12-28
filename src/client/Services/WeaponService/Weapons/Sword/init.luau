@@ -88,7 +88,7 @@ function Sword.Play(self: Sword, action: string, character: Model, started: numb
 	end
 	local elapsed = math.max(0, workspace:GetServerTimeNow() - started)
 	if action == "M1" then
-		Strike.play(animations, origin, elapsed)
+		Strike.play(animations, character, elapsed)
 	elseif action == "Slash" then
 		Slash.play(animations, origin, length, elapsed)
 	elseif action == "Spin" and (not owner or self._equipped) then

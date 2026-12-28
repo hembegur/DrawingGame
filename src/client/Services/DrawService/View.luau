@@ -1,169 +1,252 @@
---!strict
-
+--!nonstrict
+-- The UI lives in Studio, outside the Rojo tree.
 local Players = game:GetService("Players")
 
 local View = {}
-export type Mode = "Draw" | "Grip" | "Preview" | "Hold"
+View.__index = View
 
-local function button(parent: Instance, name: string): TextButton
-	return parent:WaitForChild(name) :: TextButton
+export type Mode = "Draw" | "Grip" | "Preview" | "Hold"
+local off = UDim2.fromOffset
+local panelHeights = { Colors = 498, Preferences = 310, LayerPanel = 400, Reference = 390 }
+
+-- Public bindings for DrawService. The two container trees are authored in Studio.
+export type View = {
+	Screen: ScreenGui,
+	Root: Frame,
+	Canvas: ImageLabel,
+	Body: ScrollingFrame,
+	Inks: { Color3 },
+	Create: TextButton,
+	Hold: TextButton,
+	Back: TextButton,
+	Proceed: TextButton,
+	Reopen: TextButton,
+	Notice: TextLabel,
+	Length: TextButton,
+	Rotate: TextButton,
+	Marker: Frame,
+	Edges: { TextButton },
+	Show: (View, Mode, boolean) -> (),
+	Edge: (View, Color3) -> (),
+}
+
+function View.new(): View
+	local screen = Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("Sketchbook")
+	local root = screen:WaitForChild("Workspace") :: Frame
+	local header = root:WaitForChild("Header")
+	local canvas = root:WaitForChild("Stage").PaperArea.Paper
+	local body = root:WaitForChild("Tools").Body
+	local cutout = root.Cutout
+	local inks, edges = {}, {}
+	for i = 1, 8 do
+		inks[i] = body.Palette["Ink" .. i].Dot.BackgroundColor3
+		edges[i] = cutout.Swatches["Ink" .. i]
+		edges[i].Dot.BackgroundColor3 = inks[i]
+	end
+	local self = setmetatable({
+		Screen = screen,
+		Root = root,
+		Canvas = canvas,
+		Body = body,
+		Inks = inks,
+		Edges = edges,
+		Create = header["Create Tool"],
+		Hold = header.Hold,
+		Back = header.Back,
+		Proceed = header.Preview,
+		Reopen = screen.Reopen,
+		Notice = screen.Notice,
+		Length = cutout:WaitForChild("Size"),
+		Rotate = cutout.Rotate,
+		Marker = canvas.Grip,
+		Mode = "Draw",
+		Left = false,
+		Focus = false,
+		Zoom = 1,
+		Offset = Vector2.zero,
+		Panel = nil,
+	}, View)
+	root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		if root.Parent then
+			self:Layout()
+		end
+	end)
+	self:Show("Draw", false)
+	return self
 end
 
-function View.new()
-	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
-	local screen = playerGui:WaitForChild("Sketchbook") :: ScreenGui
-	local root = screen:WaitForChild("Workspace") :: Frame
-	local header = root:WaitForChild("Header") :: Frame
-	local title = header:WaitForChild("Title") :: TextLabel
-	local undo = button(header, "Undo")
-	local redo = button(header, "Redo")
-	local clear = button(header, "Clear")
-	local create = button(header, "Create Tool")
-	local hold = button(header, "Hold")
-	local back = button(header, "Back")
-	local proceed = button(header, "Preview")
-	local reopen = button(screen, "Reopen")
-	local notice = screen:WaitForChild("Notice") :: TextLabel
+function View:PositionPaper()
+	local stage = self.Root.Stage
+	local size = stage.AbsoluteSize
+	local width = math.max(4, math.min(size.X - 16, (size.Y - 18) * 4 / 3)) * self.Zoom
+	local height = width * 3 / 4
+	-- Keep enough of the sheet visible to drag it back.
+	local limitX = math.max(0, (size.X + width) / 2 - 54)
+	local limitY = math.max(0, (size.Y + height) / 2 - 54)
+	local pan = Vector2.new(math.clamp(self.Offset.X, -limitX, limitX), math.clamp(self.Offset.Y, -limitY, limitY))
+	self.Offset = pan
+	stage.PaperArea.Size = off(width, height)
+	stage.PaperArea.Position = UDim2.new(0.5, pan.X, 0.5, pan.Y)
+	self.Root.Footer.Zoom.Reset.Text = math.round(self.Zoom * 100) .. "%"
+end
 
-	local area = root:WaitForChild("PaperArea") :: Frame
-	local canvas = area:WaitForChild("Paper") :: ImageLabel
-	local marker = canvas:WaitForChild("Grip") :: Frame
-	local bar = root:WaitForChild("Tools") :: Frame
-	local controls = bar:WaitForChild("Controls") :: Frame
-	local palette = bar:WaitForChild("Palette") :: Frame
-	local pen = button(controls, "Pen")
-	local eraser = button(controls, "Eraser")
-	local length = button(controls, "Size")
-	local rotate = button(controls, "Rotate")
-	local edge = controls:WaitForChild("Edge") :: TextLabel
-
-	local sizes: { TextButton } = {}
-	local radii: { number } = {}
-	for i, name in { "Radius2", "Radius6", "Radius15" } do
-		sizes[i] = button(controls, name)
-		radii[i] = sizes[i]:GetAttribute("Radius") :: number
+function View:Magnify(factor, point)
+	if factor == 0 then
+		self.Zoom, self.Offset = 1, Vector2.zero
+	else
+		local stage = self.Root.Stage
+		local center = stage.AbsolutePosition + stage.AbsoluteSize / 2
+		local pivot = if point then point - center else Vector2.zero
+		local nextZoom = math.clamp(self.Zoom * factor, 0.5, 8)
+		self.Offset = pivot + (self.Offset - pivot) * (nextZoom / self.Zoom)
+		self.Zoom = nextZoom
 	end
-	local colors: { TextButton } = {}
-	local inks: { Color3 } = {}
-	for i = 1, 8 do
-		colors[i] = button(palette, "Ink" .. i)
-		inks[i] = (colors[i]:WaitForChild("Dot") :: Frame).BackgroundColor3
-	end
+	self:PositionPaper()
+end
 
-	-- The Studio layout is the wide drawing view. Restore its defaults after a mode or size change.
-	local heading, headingSize, headingColor = title.Text, title.TextSize, title.TextColor3
-	local createText, previewText = create.Text, proceed.Text
-	local headerSize, barSize, barPosition = header.Size, bar.Size, bar.Position
-	local areaSize, areaPosition = area.Size, area.Position
-	local createSize, createPosition = create.Size, create.Position
-	local holdSize, holdPosition = hold.Size, hold.Position
-	local controlsPosition = controls.Position
-	local palettePosition, paletteSize = palette.Position, palette.Size
-	local mode: Mode = "Draw"
-	local hasTool = false
-	local function layout()
-		local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
-		local compact = width < 680
-		local tight = height < 480 or width < 360
-		local margin = if tight then 6 else -barPosition.Y.Offset
-		local barHeight = if compact then 100 else barSize.Y.Offset
-		local headHeight = if tight then 50 else headerSize.Y.Offset
-		header.Size = if tight then UDim2.new(1, -2 * margin, 0, headHeight) else headerSize
-		bar.Size = if compact then UDim2.fromOffset(math.min(350, width - 12), barHeight) else barSize
-		bar.Position = if tight then UDim2.new(0.5, 0, 1, -margin) else barPosition
-		controls.Position = if compact then UDim2.new(0.5, -147, 0, 9) else controlsPosition
-		palette.Size = if compact then UDim2.new(1, -12, 0, 40) else paletteSize
-		palette.Position = if compact then UDim2.new(1, -6, 0, 52) else palettePosition
-		if compact or tight then
-			area.Size = UDim2.new(1, -2 * margin, 1, -headHeight - barHeight - 3 * margin)
-			area.Position = UDim2.new(0.5, 0, 0.5, (headHeight - barHeight) / 2 - margin)
-		else
-			area.Size, area.Position = areaSize, areaPosition
-		end
-
-		local drawing = mode == "Draw"
-		local preview = mode == "Preview"
-		local headerWidth = width - 2 * margin
-		title.TextSize = if compact then 15 elseif drawing then headingSize else 20
-		title.Text = if drawing then heading elseif preview then "Sword • Free"
-			elseif width < 450 then "Tap for grip" else "Tap the drawing to set the grip"
-		title.Visible = not drawing or headerWidth > (if hasTool then 555 else 485)
-		title.Size = UDim2.new(1, if drawing then -322 else -188, 1, 0)
-		title.TextColor3 = if preview then Color3.new(1, 1, 1) else headingColor
-		title.TextStrokeTransparency = if preview then 0.25 else 1
-		if not compact then
-			create.Size, create.Position, create.Text = createSize, createPosition, createText
-			hold.Size, hold.Position = holdSize, holdPosition
+local function layoutHeader(self, width, height)
+	local header = self.Root.Header
+	local draw = self.Mode == "Draw"
+	local small = width < 720
+	local tiny = width < 490
+	local gap = if tiny then 4 else 8
+	local right = width - gap
+	local function place(button, w)
+		if not button.Visible then
 			return
 		end
-		local room = headerWidth - (if hasTool then 271 else 205)
-		local createWidth = math.clamp(room, 62, 108)
-		create.Size = UDim2.fromOffset(createWidth, 40)
-		create.Text = if createWidth < 98 then "Create" else createText
-		create.Position = UDim2.new(1, -205 - createWidth / 2, 0.5, 0)
-		hold.Size = UDim2.fromOffset(math.clamp(room - 2, 36, 60), 40)
-		hold.Position = UDim2.new(1, -211 - createWidth - hold.Size.X.Offset / 2, 0.5, 0)
+		right -= w
+		button.Size = off(w, 38)
+		button.Position = off(right, (height - 38) / 2)
+		right -= gap
 	end
-
-	local function show(nextMode: Mode, saved: boolean)
-		hasTool = saved
-		mode = nextMode
-		notice.Visible = false
-		local drawing = mode == "Draw"
-		local preview = mode == "Preview"
-		for _, control in { undo, redo, clear, create, pen, eraser, table.unpack(sizes) } do
-			control.Visible = drawing
+	if draw then
+		self.Create.Text = if small then "Create" else "Create Tool"
+		place(self.Create, if tiny then 62 elseif small then 82 else 122)
+		place(self.Hold, if tiny then 46 else 64)
+		place(header.Focus, 40)
+		place(header.Clear, if tiny then 52 else 70)
+		for _, name in { "Redo", "Undo" } do
+			local t = header[name]
+			t.Text = if small then "" else "      " .. name
+			t.Icon.Position = off(if small then 9 else 8, 8)
+			place(t, if small then 40 else 84)
 		end
-		hold.Visible = drawing and hasTool
-		back.Visible = not drawing
-		proceed.Visible = not drawing
-		proceed.Text = if preview then "Equip" else previewText
-		marker.Visible = mode == "Grip"
-		length.Visible = preview
-		rotate.Visible = preview
-		edge.Visible = not drawing
-		edge.Position = UDim2.new(0, if preview then 250 else 147, 0.5, 0)
-		edge.Size = UDim2.fromOffset(if preview then 96 else 220, 40)
-		edge.Text = if preview then "Edge color" else "Choose edge color"
-		area.Visible = not preview
-		root.BackgroundTransparency = if preview then 1 else 0
-		root.Visible = mode ~= "Hold"
-		reopen.Visible = mode == "Hold"
-		layout()
+	else
+		place(self.Proceed, if tiny then 76 else 106)
+		place(self.Back, if tiny then 56 else 80)
 	end
-
-	local active, inactive = pen.BackgroundColor3, eraser.BackgroundColor3
-	local light, dark = pen.TextColor3, eraser.TextColor3
-	local sizeHighlight, inkHighlight = sizes[2].BackgroundColor3, colors[1].BackgroundColor3
-	local function refresh(erasing: boolean, radius: number, color: Color3, canUndo: boolean, canRedo: boolean)
-		pen.BackgroundColor3 = if erasing then inactive else active
-		eraser.BackgroundColor3 = if erasing then active else inactive
-		pen.TextColor3 = if erasing then dark else light
-		eraser.TextColor3 = if erasing then light else dark
-		for i, item in ipairs(sizes) do
-			item.BackgroundColor3 = if radii[i] == radius then sizeHighlight else bar.BackgroundColor3
-		end
-		for i, item in ipairs(colors) do
-			item.BackgroundColor3 = if not erasing and inks[i] == color then inkHighlight else bar.BackgroundColor3
-		end
-		undo.Interactable = canUndo
-		redo.Interactable = canRedo
-		undo.TextTransparency = if canUndo then 0 else 0.6
-		redo.TextTransparency = if canRedo then 0 else 0.6
-	end
-
-	root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
-	show("Draw", false)
-
-	return {
-		Screen = screen, Canvas = canvas, Refresh = refresh, Show = show,
-		Create = create, Hold = hold, Back = back, Proceed = proceed, Reopen = reopen,
-		Length = length, Rotate = rotate, Marker = marker, Notice = notice,
-		Pen = pen, Eraser = eraser, Sizes = sizes, Colors = colors, Radii = radii, Inks = inks,
-		Undo = undo, Redo = redo, Clear = clear,
-	}
+	header.Logo.Visible = draw and right > 218
+	header.Logo.Position = off(12, (height - 38) / 2)
+	local title = header.Title
+	local left = if header.Logo.Visible then 61 else 12
+	title.Position = off(left, 0)
+	title.Size = off(math.max(0, right - left), height)
+	title.TextSize = if small then 14 else 22
+	title.Visible = right - left > (if small then 94 else 142)
+	title.Text = if draw
+		then "Sketchbook"
+		elseif self.Mode == "Preview" then "Sword • Free"
+		elseif right - left < 370 then "Tap for grip"
+		else "Tap the drawing to set the grip"
 end
 
-export type View = typeof(View.new())
+function View:Layout()
+	local root = self.Root
+	local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
+	local draw = self.Mode == "Draw"
+	local preview = self.Mode == "Preview"
+	local compact = w < 760 or h < 460
+	local gap = if compact then 6 else 16
+	local head = if compact then 46 else 58
+	local top = head + gap * 2
+	local available = math.max(80, h - top - gap)
+	self.Compact = compact
+	root.Header.Visible = not self.Focus
+	root.Header.Position = off(gap, gap)
+	root.Header.Size = off(w - gap * 2, head)
+	layoutHeader(self, w - gap * 2, head)
+
+	local side = if self.Left then w - gap - 268 else gap
+	local rail = root.Rail
+	rail.Visible = draw and compact and not self.Focus
+	rail.Position = off(if self.Left then w - gap - 54 else gap, top)
+	rail.Scale.Scale = math.min(1, available / 236)
+	root.Tools.Visible = draw and not self.Focus and (not compact or self.Panel == "Tools")
+	root.Tools.Position = off(side, top)
+	root.Tools.Size = off(268, math.min(620, available))
+	if compact and self.Panel == "Tools" then
+		root.Tools.Position =
+			off(if self.Left then math.max(gap, side - 60) else math.min(gap + 60, w - 268 - gap), top)
+	end
+	for name, height in panelHeights do
+		local panel = root[name]
+		panel.Visible = draw and not self.Focus and self.Panel == name
+		local x = if self.Left then side - 280 else side + 280
+		if compact then
+			x = if self.Left then side - 60 else gap + 60
+		end
+		panel.Position = off(math.clamp(x, gap, math.max(gap, w - gap - 268)), top)
+		panel.Size = off(268, math.min(available, height))
+	end
+
+	local grip = root.Cutout
+	grip.Visible = not draw
+	grip.Position = off(side, top)
+	grip.Size = off(268, if preview then 156 else 96)
+	if compact then
+		grip.Position = off((w - 268) / 2, h - grip.Size.Y.Offset - gap)
+	end
+	self.Length.Visible, self.Rotate.Visible = preview, preview
+
+	local reserved = if compact then (if draw then 60 else 0) else 268 + gap
+	local x = if self.Left then gap else gap + reserved
+	local width = w - reserved - gap * 2
+	local footer = root.Footer
+	footer.Visible = draw and not self.Focus
+	footer.Position = off(x + 6, h - 42 - gap)
+	footer.Size = off(width - 12, 42)
+	footer.Hint.Visible = width >= 574
+	root.Restore.Visible = self.Focus
+	local bottom = if draw then 44 + gap elseif compact then 102 else 0
+	root.Stage.Position = if self.Focus then off(0, 0) else off(x, top)
+	root.Stage.Size = if self.Focus then off(w, h) else off(width, math.max(32, available - bottom))
+	self:PositionPaper()
+end
+
+function View:Open(name)
+	self.Panel = if self.Panel ~= name then name else nil
+	self:Layout()
+end
+
+function View:Show(mode: Mode, saved: boolean)
+	local root = self.Root
+	self.Mode = mode
+	self.Focus, self.Panel = false, nil
+	local draw = mode == "Draw"
+	local preview = mode == "Preview"
+	for _, control in { root.Header.Undo, root.Header.Redo, root.Header.Clear, root.Header.Focus, self.Create } do
+		control.Visible = draw
+	end
+	self.Hold.Visible = draw and saved
+	self.Back.Visible, self.Proceed.Visible = not draw, not draw
+	self.Proceed.Text = if preview then "Equip" else "Preview"
+	self.Marker.Visible = mode == "Grip"
+	root.Stage.Visible = not preview
+	root.BackgroundTransparency = if preview then 1 else 0
+	root.Visible = mode ~= "Hold"
+	self.Reopen.Visible = mode == "Hold"
+	self.Notice.Visible = false
+	self:Layout()
+	if not draw then
+		self:Magnify(0)
+	end
+end
+
+function View:Edge(color)
+	for i, ink in self.Inks do
+		self.Edges[i].BackgroundColor3 = if color == ink then Color3.fromHex("BEB1FF") else Color3.new(1, 1, 1)
+	end
+end
 
 return View

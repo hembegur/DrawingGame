@@ -7,15 +7,15 @@ local TweenService = game:GetService("TweenService")
 local templates = ReplicatedStorage.VFX
 local SwordVFX = {}
 
--- SwordSlash is a one-shot flipbook. Only emit on the clone.
-function SwordVFX.swing(frame: CFrame)
-	local slash = templates.SwordSlash:Clone()
-	slash.CanTouch = false
-	slash.CanQuery = false
-	slash.CFrame = frame
-	local cuts = slash.Attachment.CUTS
+-- M1 follows the attacker. Focused Slash uses its fixed world launch frame.
+function SwordVFX.swing(frame: CFrame, root: BasePart?)
+	local slash = templates.SwordSlash.Attachment:Clone()
+	slash.Name = "SwordSlash"
+	slash.CFrame = frame * slash.CFrame
+	local cuts = slash.CUTS
 	cuts.Enabled = false
-	slash.Parent = workspace
+	cuts.LockedToPart = root ~= nil
+	slash.Parent = root or workspace.Terrain
 	cuts:Emit(1)
 	Debris:AddItem(slash, cuts.Lifetime.Max)
 end

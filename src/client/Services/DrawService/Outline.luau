@@ -4,6 +4,11 @@
 -- of the ink and the cutouts inside it, even for several disconnected strokes.
 local Outline = {}
 
+-- Treat every visible pixel as ink, including a single soft airbrush dab.
+local function hasInk(pixels: buffer, index: number): boolean
+	return buffer.readu8(pixels, index * 4 + 3) > 0
+end
+
 export type Crop = { Origin: Vector2, Size: Vector2, Grip: Vector2 }
 
 function Outline.crop(image: EditableImage): Crop?
@@ -12,7 +17,7 @@ function Outline.crop(image: EditableImage): Crop?
 	local left, top, right, bottom = width, height, -1, -1
 	for y = 0, height - 1 do
 		for x = 0, width - 1 do
-			if buffer.readu8(pixels, (y * width + x) * 4 + 3) >= 128 then
+			if hasInk(pixels, y * width + x) then
 				left, right = math.min(left, x), math.max(right, x)
 				top, bottom = math.min(top, y), math.max(bottom, y)
 			end
@@ -27,7 +32,7 @@ function Outline.crop(image: EditableImage): Crop?
 	local grip, best = target, math.huge
 	for y = top, bottom do
 		for x = left, right do
-			if buffer.readu8(pixels, (y * width + x) * 4 + 3) >= 128 then
+			if hasInk(pixels, y * width + x) then
 				local distance = (x - target.X)^2 + (y - target.Y)^2
 				if distance < best then
 					grip, best = Vector2.new(x + 0.5, y + 0.5), distance
@@ -51,7 +56,7 @@ local function trace(pixels: buffer, width: number, height: number): { [number]:
 	local mask = buffer.create(stride * (height + 2))
 	for y = 0, height - 1 do
 		for x = 0, width - 1 do
-			if buffer.readu8(pixels, (y * width + x) * 4 + 3) >= 128 then
+			if hasInk(pixels, y * width + x) then
 				buffer.writeu8(mask, (y + 1) * stride + x + 1, 1)
 			end
 		end
