@@ -34,8 +34,9 @@ local soft = Color3.fromHex("F1EFFF")
 
 type Callback = () -> ()
 type Action = (TextButton, Callback) -> ()
+type Rotate = (TextButton, number) -> ()
 export type Editor = {
-	Bind: (Editor, Action, (Callback) -> (), { RBXScriptConnection }, (Vector2) -> ()) -> (),
+	Bind: (Editor, Action, (Callback) -> (), { RBXScriptConnection }, (Vector2) -> (), Rotate) -> (),
 	Refresh: (Editor) -> (),
 	Finish: (Editor) -> (),
 	Destroy: (Editor) -> (),
@@ -67,6 +68,7 @@ function Editor.new(view: View.View, painting: Painting.Painting, notice: (strin
 		Notice = notice,
 		Brush = brush,
 		Palette = Palette.new(view, brush),
+		LayerRows = {},
 		Context = context,
 		Sample = sample,
 		Sizes = { Eraser = 15, Airbrush = 22, Pencil = 3, Stamp = 14 },
@@ -133,42 +135,38 @@ end
 
 function Editor:Layers()
 	local view, painting = self.View, self.Painting
-	if view.Panel ~= "LayerPanel" then
-		return
-	end
 	local page = view.Root.LayerPanel.Page
 	local rows = page.Rows
 	page.DeleteLayer.Interactable = #painting.Layers > 1
 	page.DeleteLayer.TextTransparency = if page.DeleteLayer.Interactable then 0 else 0.5
-	for _, item in rows:GetChildren() do
-		if item ~= rows.Template and item:IsA("Frame") then
-			item:Destroy()
-		end
+	-- Layers stay visible while drawing. Keep the buttons and their bindings
+	-- alive across brush updates, including when a pointer is held down.
+	while #self.LayerRows > #painting.Layers do
+		table.remove(self.LayerRows):Destroy()
 	end
 	rows.CanvasSize = UDim2.fromOffset(0, #painting.Layers * 44)
 	for i, layer in painting.Layers do
-		local row = rows.Template:Clone()
+		local row = self.LayerRows[i]
+		if not row then
+			row = rows.Template:Clone()
+			self.LayerRows[i] = row
+			self.Action(row.Select, function()
+				painting:Layer("Select", i)
+			end)
+			self.Action(row.Toggle, function()
+				painting:Layer("Visible", i)
+			end)
+			row.Visible = true
+			row.Parent = rows
+		end
 		row.Name = layer.Name
-		row.Visible = true
 		row.Position = UDim2.fromOffset(6, (#painting.Layers - i) * 44)
 		row.Select.Text = layer.Name
 		row.Select.BackgroundColor3 = if i == painting.Active then purple else soft
 		row.Select.TextColor3 = if i == painting.Active then white else ink
 		row.Toggle.Text = if layer.Visible then "Hide" else "Show"
 		row.Select.TextTransparency = if layer.Visible then 0 else 0.45
-		self.Action(row.Select, function()
-			painting:Layer("Select", i)
-		end)
-		self.Action(row.Toggle, function()
-			painting:Layer("Visible", i)
-		end)
-		row.Parent = rows
 	end
-end
-
-local function slider(control, t)
-	control.Track.Progress.Size = UDim2.fromScale(t, 1)
-	control.Track.Thumb.Position = UDim2.fromScale(t, 0.5)
 end
 
 function Editor:Refresh()
@@ -209,8 +207,8 @@ function Editor:Refresh()
 	body.Sample.Size = UDim2.fromOffset(if body.Option.Visible then 112 else 236, 42)
 	body.Width.Text = "Size   " .. b.Radius * 2
 	body.Percent.Text = math.round(b.Transparency * 100) .. "%"
-	slider(body.WidthSlider, (b.Radius - 1) / 39)
-	slider(body.AlphaSlider, b.Transparency)
+	View.slider(body.WidthSlider, (b.Radius - 1) / 39)
+	View.slider(body.AlphaSlider, b.Transparency)
 	for _, r in { 2, 6, 15, 28 } do
 		local t = body["Radius" .. r]
 		t.Visible = Access("PalettesPlus")
@@ -371,7 +369,7 @@ function Editor:Shortcuts(perform)
 	self.Context.Parent = ReplicatedStorage
 end
 
-function Editor:Bind(action, perform, connections, grip)
+function Editor:Bind(action, perform, connections, grip, rotate)
 	self.Action = action
 	local b, view, painting = self.Brush, self.View, self.Painting
 	local body, root = view.Body, view.Root
@@ -384,7 +382,11 @@ function Editor:Bind(action, perform, connections, grip)
 			if self.Pointer or (kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch) then
 				return
 			end
-			if view.Mode ~= "Draw" and view.Mode ~= "Grip" then
+			local rotation = control == view.Rotate or control == view.Sideways
+			if rotation and view.Mode ~= "Preview" then
+				return
+			end
+			if not rotation and view.Mode ~= "Draw" and view.Mode ~= "Grip" then
 				return
 			end
 			self.Pointer = input
@@ -467,6 +469,9 @@ function Editor:Bind(action, perform, connections, grip)
 	connect(Input.WindowFocusReleased, finish)
 	connect(GuiService.MenuOpened, finish)
 	connect(root:GetPropertyChangedSignal("AbsoluteSize"), finish)
+	connect(GuiService:GetPropertyChangedSignal("TopbarInset"), function()
+		view:Layout()
+	end)
 	connect(RunService.PreRender, function(dt)
 		if self.AirPoint then
 			self.AirTime += dt
@@ -516,6 +521,11 @@ function Editor:Bind(action, perform, connections, grip)
 	drag(body.AlphaSlider, function(p)
 		b.Transparency = math.round(p.X * 100) / 100
 	end)
+	for _, control in { view.Rotate, view.Sideways } do
+		drag(control, function(p)
+			rotate(control, math.round(p.X * 360))
+		end)
+	end
 	for _, r in { 2, 6, 15, 28 } do
 		local preset = body["Radius" .. r]
 		action(preset, function()
@@ -562,11 +572,11 @@ function Editor:Bind(action, perform, connections, grip)
 		action(bar.Settings, function()
 			view:Open("Preferences")
 		end)
-		action(bar.Layers, function()
-			view:Open("LayerPanel")
-		end)
 	end
-	for _, panel in { root.Colors, root.LayerPanel, root.Preferences, root.Reference } do
+	action(root.Rail.Layers, function()
+		view:Open("LayerPanel")
+	end)
+	for _, panel in { root.Colors, root.Preferences, root.Reference } do
 		action(panel.Close, function()
 			view:Open(nil)
 		end)

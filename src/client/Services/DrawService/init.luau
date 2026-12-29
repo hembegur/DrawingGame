@@ -22,7 +22,8 @@ export type DrawService = typeof(setmetatable(
 		_saved: Cutout.Item?,
 		_length: number,
 		_angle: number,
-		_edge: Color3,
+		_sideAngle: number,
+		_edge: Color3?,
 		_busy: boolean,
 		_destroyed: boolean,
 		_painting: Painting.Painting,
@@ -44,7 +45,8 @@ function DrawService.new(weapons: WeaponService.WeaponService): DrawService
 		_saved = nil,
 		_length = 4,
 		_angle = 0,
-		_edge = view.Inks[2],
+		_sideAngle = 0,
+		_edge = nil,
 		_busy = false,
 		_destroyed = false,
 		_painting = Painting.new(),
@@ -64,13 +66,13 @@ function DrawService._refresh(self: DrawService)
 		local view = self._view
 		view:Edge(self._edge)
 		view.Length.Text = `Size: {self._length} st`
-		view.Rotate.Text = `Turn: {self._angle}°`
+		view:Rotation(self._angle, self._sideAngle)
 		local crop = self._crop
 		if crop then
 			local position = (crop.Origin + crop.Grip) / self._painting.Image.Size
 			view.Marker.Position = UDim2.fromScale(position.X, position.Y)
 			if self._previewItem and self._mode == "Preview" then
-				Cutout.adjust(self._previewItem, crop, self._length, self._angle, self._edge)
+				Cutout.adjust(self._previewItem, crop, self._length, self._angle, self._sideAngle, self._edge)
 			end
 		end
 	end
@@ -178,6 +180,7 @@ function DrawService.Start(self: DrawService)
 		painting:Flush()
 		self._crop = Outline.crop(painting.Image)
 		if self._crop then
+			self._edge = nil
 			self:_show("Grip")
 		else
 			self:_notice("Draw something first.")
@@ -219,9 +222,6 @@ function DrawService.Start(self: DrawService)
 	action(view.Length, function()
 		self._length = if self._length >= 6 then 2 else self._length + 1
 	end)
-	action(view.Rotate, function()
-		self._angle = (self._angle + 45) % 360
-	end)
 	table.insert(
 		connections,
 		Players.LocalPlayer.CharacterRemoving:Connect(function()
@@ -232,7 +232,7 @@ function DrawService.Start(self: DrawService)
 
 	for i, color in view.Inks do
 		action(view.Edges[i], function()
-			self._edge = color
+			self._edge = if self._edge == color then nil else color
 		end)
 	end
 	self._editor:Bind(action, perform, connections, function(point: Vector2)
@@ -242,6 +242,13 @@ function DrawService.Start(self: DrawService)
 		end
 		local p = point - crop.Origin
 		crop.Grip = Vector2.new(math.clamp(p.X, 0, crop.Size.X), math.clamp(p.Y, 0, crop.Size.Y))
+		self:_refresh()
+	end, function(control: TextButton, degrees: number)
+		if control == view.Rotate then
+			self._angle = degrees
+		else
+			self._sideAngle = degrees
+		end
 		self:_refresh()
 	end)
 

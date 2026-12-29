@@ -27,16 +27,21 @@ round service is disabled by `src/server/Main.meta.json`.
 4. Try **Undo**, **Redo**, then **Clear** and **Undo**. History holds six actions.
 5. Resize the Studio window or try the phone emulator. The same drawing should
    stay visible. Drag outside the paper and back to check for stray lines.
+6. Use **Layers** directly under **Tools** to add, select, hide or delete layers.
+   On a small screen, the Layers icon opens the sidebar with extra room for the list.
 
 ## Hold a cutout
 
 1. Draw a shape, then choose **Create Tool**. Try a ring with a handle and a
    second color on just one side.
-2. Tap or drag on the paper to move the grip marker. Choose an edge color
-   from the palette and press **Preview**.
-3. Use **Size** to cycle the longest side from 2 to 6 studs and **Turn** to
-   rotate in 45° steps. Orbit the camera to check both faces and the hole.
-   The colored sides keep the depth set in `Cutout.luau` at every size.
+2. Tap or drag on the paper to move the grip marker, then press **Preview**.
+   The sides follow the drawing's colors and transparency, including around
+   holes. Tap a swatch to override the edge color while keeping the original
+   transparency. Tap the same swatch again to restore the drawing's colors.
+3. Use **Size** to cycle the longest side from 2 to 6 studs. Drag the **Turn**
+   slider to rotate the drawing in its plane and **Side** to turn it sideways
+   around the grip. Both sliders run from 0° to 360° and update the preview
+   as you drag. The sword keeps both angles when equipped.
 4. Choose **Equip**. Open **Sketchbook**, clear the paper, and press **Hold**
    to return to the last equipped snapshot. Backing out of a new preview
    also keeps that snapshot.

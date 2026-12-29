@@ -2,7 +2,9 @@
 
 -- Work in cropped pixel coordinates. Marching squares follows both the outside
 -- of the ink and the cutouts inside it, even for several disconnected strokes.
+local Raster = require(script.Parent.Raster)
 local Outline = {}
+local MAX_WALLS = 10000 -- Two triangles per wall, 20,000 per EditableMesh.
 
 -- Treat every visible pixel as ink, including a single soft airbrush dab.
 local function hasInk(pixels: buffer, index: number): boolean
@@ -91,15 +93,23 @@ local function trace(pixels: buffer, width: number, height: number): { [number]:
 	return links
 end
 
-function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, depth: number): boolean
-	local links = trace(pixels, size.X, size.Y)
-	local scale = 4 / math.max(size.X, size.Y)
-	local row = 2 * size.X + 1
-	local walls = 0
-	local path: { Vector2 } = {}
-	local function vertex(point: Vector2, z: number): number
-		return mesh:AddVertex(Vector3.new((point.X - size.X / 2) * scale, (size.Y / 2 - point.Y) * scale, z))
+-- A marching-squares point lies between one ink pixel and one empty pixel.
+-- Only one coordinate is integral, so these are the two adjacent pixels.
+local function edgePixel(pixels: buffer, size: Vector2, point: Vector2): number
+	local x, y = math.floor(point.X), math.floor(point.Y)
+	if x < size.X and y < size.Y and hasInk(pixels, y * size.X + x) then
+		return buffer.readu32(pixels, 4 * (y * size.X + x))
 	end
+	x, y = math.ceil(point.X) - 1, math.ceil(point.Y) - 1
+	return buffer.readu32(pixels, 4 * (y * size.X + x))
+end
+
+local function collectArcs(pixels: buffer, size: Vector2): { { Vector2 } }?
+	local links = trace(pixels, size.X, size.Y)
+	local row = 2 * size.X + 1
+	local arcs: { { Vector2 } } = {}
+	local path: { Vector2 } = {}
+	local samples: { number } = {}
 
 	-- Simplify each short arc with Douglas-Peucker. Keep subpixel accuracy
 	-- without spending two triangles on every step of a diagonal stroke.
@@ -120,14 +130,16 @@ function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, dept
 		if split > 0 then
 			return emit(first, split) and emit(split, last)
 		end
-		walls += 1
-		if walls > 10000 then -- Two triangles per wall, 20,000 per EditableMesh.
-			return false
+		if #arcs >= MAX_WALLS then return false end
+		-- Keep both sides of each ink change, even on a straight edge.
+		local arc = { a }
+		for i = first + 1, last - 1 do
+			if samples[i] ~= samples[i - 1] or samples[i] ~= samples[i + 1] then
+				table.insert(arc, path[i])
+			end
 		end
-		local v1, v2 = vertex(a, depth / 2), vertex(b, depth / 2)
-		local v3, v4 = vertex(b, -depth / 2), vertex(a, -depth / 2)
-		mesh:AddTriangle(v1, v2, v3)
-		mesh:AddTriangle(v1, v3, v4)
+		table.insert(arc, b)
+		table.insert(arcs, arc)
 		return true
 	end
 
@@ -138,13 +150,15 @@ function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, dept
 		repeat
 			local pt = Vector2.new(key % row, math.floor(key / row)) / 2
 			table.insert(path, pt)
+			samples[#path] = edgePixel(pixels, size, pt)
 			-- Keep the exact bounds so the SurfaceGuis match the mesh. Limit
 			-- recursion even for a single stroke covering the entire canvas.
 			local bound = (prev.X ~= pt.X and (pt.X == 0 or pt.X == size.X))
 				or (prev.Y ~= pt.Y and (pt.Y == 0 or pt.Y == size.Y))
 			prev = pt
 			if #path > 1 and (#path >= 65 or bound) then
-				if not emit(1, #path) then return false end
+				if not emit(1, #path) then return nil end
+				samples[1] = samples[#path]
 				table.clear(path)
 				path[1] = pt
 			end
@@ -153,9 +167,61 @@ function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, dept
 			key = nextPoint
 		until key == start
 		table.insert(path, Vector2.new(start % row, math.floor(start / row)) / 2)
-		if not emit(1, #path) then return false end
+		samples[#path] = edgePixel(pixels, size, path[#path])
+		if not emit(1, #path) then return nil end
 	end
-	return walls > 0
+	return arcs
+end
+
+export type EdgeColors = { [number]: number } -- Packed RGBA to mesh color ID.
+
+function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, depth: number): EdgeColors?
+	local arcs = collectArcs(pixels, size)
+	if not arcs or #arcs == 0 then return nil end
+	local scale = 4 / math.max(size.X, size.Y)
+	local colors: EdgeColors = {}
+	local function colorId(point: Vector2): number
+		local pixel = edgePixel(pixels, size, point)
+		local id = colors[pixel]
+		if not id then
+			id = mesh:AddColor(Raster.color(pixel), bit32.rshift(pixel, 24) / 255)
+			colors[pixel] = id
+		end
+		return id
+	end
+	local function vertex(point: Vector2, z: number): number
+		return mesh:AddVertex(Vector3.new((point.X - size.X / 2) * scale, (size.Y / 2 - point.Y) * scale, z))
+	end
+	local function wall(a: Vector2, b: Vector2)
+		local ca, cb = colorId(a), colorId(b)
+		local v1, v2 = vertex(a, depth / 2), vertex(b, depth / 2)
+		local v3, v4 = vertex(b, -depth / 2), vertex(a, -depth / 2)
+		mesh:SetFaceColors(mesh:AddTriangle(v1, v2, v3), { ca, cb, cb })
+		mesh:SetFaceColors(mesh:AddTriangle(v1, v3, v4), { ca, cb, ca })
+	end
+
+	-- Reserve one wall per arc for the silhouette. Spread any remaining
+	-- triangles evenly across color changes in noisy strokes like pencil.
+	local changes = 0
+	for _, arc in arcs do
+		changes += #arc - 2
+	end
+	local budget = math.min(changes, MAX_WALLS - #arcs)
+	local credit = 0
+	for _, arc in arcs do
+		local a = arc[1]
+		for i = 2, #arc - 1 do
+			credit += budget
+			if credit >= changes then
+				credit -= changes
+				wall(a, arc[i])
+				a = arc[i]
+			end
+		end
+		wall(a, arc[#arc])
+	end
+	mesh:RemoveUnused()
+	return colors
 end
 
 return Outline

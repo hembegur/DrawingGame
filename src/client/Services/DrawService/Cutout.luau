@@ -2,6 +2,7 @@
 
 local AssetService = game:GetService("AssetService")
 local Outline = require(script.Parent.Outline)
+local Raster = require(script.Parent.Raster)
 
 local Cutout = {}
 local DEPTH = 0.1
@@ -11,6 +12,8 @@ export type Item = {
 	Handle: MeshPart,
 	Mesh: EditableMesh,
 	Images: { EditableImage },
+	EdgeColors: Outline.EdgeColors,
+	EdgeOverride: Color3?,
 }
 
 local function face(handle: MeshPart, side: Enum.NormalId, image: EditableImage)
@@ -48,7 +51,8 @@ function Cutout.create(source: EditableImage, crop: Outline.Crop): (Item?, strin
 		local pixels = source:ReadPixelsBuffer(crop.Origin, crop.Size)
 		local walls = assert(AssetService:CreateEditableMesh(), "Mesh memory exhausted")
 		mesh = walls
-		if not Outline.extrude(walls, pixels, crop.Size, DEPTH) then
+		local colors = Outline.extrude(walls, pixels, crop.Size, DEPTH)
+		if not colors then
 			message = "Too many edges. Simplify the drawing and try again."
 			error(message)
 		end
@@ -63,6 +67,14 @@ function Cutout.create(source: EditableImage, crop: Outline.Crop): (Item?, strin
 		handle.CanTouch = false
 		handle.CanQuery = false
 		handle.Material = Enum.Material.SmoothPlastic
+		handle.Color = Color3.new(1, 1, 1)
+		-- Roblox ignores vertex alpha in the opaque render pass.
+		for pixel in colors do
+			if bit32.rshift(pixel, 24) < 255 then
+				handle.Transparency = 0.02
+				break
+			end
+		end
 
 		-- Back faces local +Z. Flip the opposite image so asymmetric strokes
 		-- line up with the same physical edges when seen from either side.
@@ -80,7 +92,7 @@ function Cutout.create(source: EditableImage, crop: Outline.Crop): (Item?, strin
 			image:WritePixelsBuffer(Vector2.zero, crop.Size, if side == Enum.NormalId.Back then pixels else flipped)
 			face(handle, side, image)
 		end
-		return { Tool = tool, Handle = handle, Images = images, Mesh = walls }
+		return { Tool = tool, Handle = handle, Images = images, Mesh = walls, EdgeColors = colors, EdgeOverride = nil }
 	end)
 	if not ok then
 		tool:Destroy()
@@ -96,12 +108,22 @@ function Cutout.create(source: EditableImage, crop: Outline.Crop): (Item?, strin
 	return result, nil
 end
 
-function Cutout.adjust(item: Item, crop: Outline.Crop, length: number, angle: number, color: Color3)
+function Cutout.adjust(item: Item, crop: Outline.Crop, length: number, angle: number, sideAngle: number, color: Color3?)
 	local size = crop.Size * (length / math.max(crop.Size.X, crop.Size.Y))
 	item.Handle.Size = Vector3.new(size.X, size.Y, DEPTH)
-	item.Handle.Color = color
+	-- A swatch overrides the RGB only. Keep the drawing's alpha on every edge.
+	if item.EdgeOverride ~= color then
+		for pixel, id in item.EdgeColors do
+			item.Mesh:SetColor(id, color or Raster.color(pixel))
+		end
+		item.EdgeOverride = color
+	end
 	local offset = (crop.Grip / crop.Size - Vector2.new(0.5, 0.5)) * size
-	item.Tool.Grip = CFrame.new(offset.X, -offset.Y, 0) * CFrame.Angles(0, 0, math.rad(angle))
+	-- The handle uses the inverse grip, so the sideways turn stays about
+	-- the hand's up axis even after rotating the drawing in its own plane.
+	item.Tool.Grip = CFrame.new(offset.X, -offset.Y, 0)
+		* CFrame.Angles(0, 0, math.rad(angle))
+		* CFrame.Angles(0, math.rad(sideAngle), 0)
 end
 
 return Cutout

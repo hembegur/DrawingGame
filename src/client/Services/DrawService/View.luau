@@ -1,5 +1,6 @@
 --!nonstrict
 -- The UI lives in Studio, outside the Rojo tree.
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 
 local View = {}
@@ -7,7 +8,7 @@ View.__index = View
 
 export type Mode = "Draw" | "Grip" | "Preview" | "Hold"
 local off = UDim2.fromOffset
-local panelHeights = { Colors = 498, Preferences = 310, LayerPanel = 400, Reference = 390 }
+local panelHeights = { Colors = 498, Preferences = 310, Reference = 390 }
 
 -- Public bindings for DrawService. The two container trees are authored in Studio.
 export type View = {
@@ -24,11 +25,76 @@ export type View = {
 	Notice: TextLabel,
 	Length: TextButton,
 	Rotate: TextButton,
+	Sideways: TextButton,
 	Marker: Frame,
 	Edges: { TextButton },
 	Show: (View, Mode, boolean) -> (),
-	Edge: (View, Color3) -> (),
+	Edge: (View, Color3?) -> (),
+	Rotation: (View, number, number) -> (),
 }
+
+-- Reuse Sketchbook's brush slider styling when opening an older copy of the UI.
+local function setupRotation(cutout, body)
+	local length = cutout:WaitForChild("Size")
+	length.Position, length.Size = off(162, 10), off(92, 34)
+	cutout.Edge.Size = off(144, 26)
+	for i, name in { "Rotate", "Sideways" } do
+		local control = cutout:FindFirstChild(name) or body.AlphaSlider:Clone()
+		control.Name = name
+		control.Text = ""
+		control.BackgroundTransparency = 1
+		control.AutoButtonColor = false
+		control.Position, control.Size = off(22, 90 + (i - 1) * 56), off(224, 56)
+		local track = control:FindFirstChild("Track") or body.AlphaSlider.Track:Clone()
+		track.Size = UDim2.new(1, 0, 0, 6)
+		track.Position = off(0, 37)
+		track.Parent = control
+		local caption = control:FindFirstChild("Caption") or body.Opacity:Clone()
+		caption.Name = "Caption"
+		caption.Text = if i == 1 then "Turn" else "Side"
+		caption.Position = off(-6, 0)
+		caption.Parent = control
+		local value = control:FindFirstChild("Value") or body.Percent:Clone()
+		value.Name = "Value"
+		value.Position = UDim2.new(1, -58, 0, 0)
+		value.Parent = control
+		control.Parent = cutout
+	end
+end
+
+local function setupLayers(panel, body)
+	body.Layers.Visible = false
+	body.Settings.Position, body.Settings.Size = off(16, 568), off(236, 39)
+	body.Settings.Icon.Position = off(70, 9)
+	panel.Close.Visible = false
+	panel.Heading.Text = "LAYERS"
+	panel.Heading.TextSize = body.Heading.TextSize
+	panel.Heading.TextColor3 = body.Heading.TextColor3
+	panel.Heading.Position, panel.Heading.Size = off(16, 10), off(72, 36)
+	local page = panel.Page
+	page.Position, page.Size = off(0, 0), UDim2.fromScale(1, 1)
+	page.CanvasSize = off(0, 0)
+	page.ScrollingEnabled = false
+	page.Add.Text = "+ Add"
+	page.Add.Position, page.Add.Size = off(92, 10), off(76, 36)
+	page.DeleteLayer.Text = "Delete"
+	page.DeleteLayer.Position, page.DeleteLayer.Size = off(176, 10), off(76, 36)
+	page.Rows.Position = off(10, 56)
+	page.Rows.Size = UDim2.new(1, -20, 1, -64)
+	page.Rows.ScrollingDirection = Enum.ScrollingDirection.Y
+end
+
+function View.slider(control, t)
+	control.Track.Progress.Size = UDim2.fromScale(t, 1)
+	control.Track.Thumb.Position = UDim2.fromScale(t, 0.5)
+end
+
+function View:Rotation(turn, side)
+	self.Rotate.Value.Text = turn .. "°"
+	self.Sideways.Value.Text = side .. "°"
+	View.slider(self.Rotate, turn / 360)
+	View.slider(self.Sideways, side / 360)
+end
 
 function View.new(): View
 	local screen = Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("Sketchbook")
@@ -37,6 +103,12 @@ function View.new(): View
 	local canvas = root:WaitForChild("Stage").PaperArea.Paper
 	local body = root:WaitForChild("Tools").Body
 	local cutout = root.Cutout
+	if not cutout.Rotate:FindFirstChild("Track") then
+		setupRotation(cutout, body)
+	end
+	if body.Layers.Visible or root.LayerPanel.Close.Visible then
+		setupLayers(root.LayerPanel, body)
+	end
 	local inks, edges = {}, {}
 	for i = 1, 8 do
 		inks[i] = body.Palette["Ink" .. i].Dot.BackgroundColor3
@@ -58,6 +130,7 @@ function View.new(): View
 		Notice = screen.Notice,
 		Length = cutout:WaitForChild("Size"),
 		Rotate = cutout.Rotate,
+		Sideways = cutout.Sideways,
 		Marker = canvas.Grip,
 		Mode = "Draw",
 		Left = false,
@@ -157,28 +230,47 @@ function View:Layout()
 	local draw = self.Mode == "Draw"
 	local preview = self.Mode == "Preview"
 	local compact = w < 760 or h < 460
-	local gap = if compact then 6 else 16
+	local gap = if compact then 6 elseif h < 750 then 8 else 16
 	local head = if compact then 46 else 58
-	local top = head + gap * 2
+	-- Share the top row with Roblox's menu when there is room. On narrow
+	-- screens the header needs its own row so Back and Equip stay tappable.
+	local headerX, headerY = gap, gap
+	if root.AbsolutePosition.Y < 0 then
+		local menuWidth = GuiService.TopbarInset.Min.X
+		if w - menuWidth - gap * 2 >= 320 then
+			headerX += menuWidth
+		else
+			headerY -= root.AbsolutePosition.Y
+		end
+	end
+	local top = headerY + head + gap
 	local available = math.max(80, h - top - gap)
 	self.Compact = compact
 	root.Header.Visible = not self.Focus
-	root.Header.Position = off(gap, gap)
-	root.Header.Size = off(w - gap * 2, head)
-	layoutHeader(self, w - gap * 2, head)
+	root.Header.Position = off(headerX, headerY)
+	root.Header.Size = off(w - headerX - gap, head)
+	layoutHeader(self, w - headerX - gap, head)
 
 	local side = if self.Left then w - gap - 268 else gap
 	local rail = root.Rail
 	rail.Visible = draw and compact and not self.Focus
 	rail.Position = off(if self.Left then w - gap - 54 else gap, top)
 	rail.Scale.Scale = math.min(1, available / 236)
-	root.Tools.Visible = draw and not self.Focus and (not compact or self.Panel == "Tools")
-	root.Tools.Position = off(side, top)
-	root.Tools.Size = off(268, math.min(620, available))
-	if compact and self.Panel == "Tools" then
-		root.Tools.Position =
-			off(if self.Left then math.max(gap, side - 60) else math.min(gap + 60, w - 268 - gap), top)
+	local tools, layers = root.Tools, root.LayerPanel
+	local stackX = side
+	if compact then
+		stackX = if self.Left then math.max(gap, side - 60) else math.min(gap + 60, w - 268 - gap)
 	end
+	tools.Visible = draw and not self.Focus and (not compact or self.Panel == "Tools" or self.Panel == "LayerPanel")
+	layers.Visible = tools.Visible
+	local minimum = if available < 360 then 108 else 152
+	local layerHeight = math.clamp(available - gap - 620, minimum, 284)
+	if compact and self.Panel == "LayerPanel" then
+		layerHeight = math.clamp(available - gap - 104, minimum, 284)
+	end
+	local toolsHeight = math.min(620, math.max(1, available - gap - layerHeight))
+	tools.Position, tools.Size = off(stackX, top), off(268, toolsHeight)
+	layers.Position, layers.Size = off(stackX, top + toolsHeight + gap), off(268, layerHeight)
 	for name, height in panelHeights do
 		local panel = root[name]
 		panel.Visible = draw and not self.Focus and self.Panel == name
@@ -193,11 +285,14 @@ function View:Layout()
 	local grip = root.Cutout
 	grip.Visible = not draw
 	grip.Position = off(side, top)
-	grip.Size = off(268, if preview then 156 else 96)
-	if compact then
+	grip.Size = off(268, if preview then 212 else 96)
+	if compact and not preview then
 		grip.Position = off((w - 268) / 2, h - grip.Size.Y.Offset - gap)
+	elseif preview and w < 620 and h > w then
+		-- Leave the bottom center free for the equipped tool's hotbar slot.
+		grip.Position = off((w - 268) / 2, math.max(top, h - grip.Size.Y.Offset - 80))
 	end
-	self.Length.Visible, self.Rotate.Visible = preview, preview
+	self.Length.Visible, self.Rotate.Visible, self.Sideways.Visible = preview, preview, preview
 
 	local reserved = if compact then (if draw then 60 else 0) else 268 + gap
 	local x = if self.Left then gap else gap + reserved
@@ -244,6 +339,7 @@ function View:Show(mode: Mode, saved: boolean)
 end
 
 function View:Edge(color)
+	self.Root.Cutout.Edge.Text = if color then "Tap again to reset" else "Edge color · Auto"
 	for i, ink in self.Inks do
 		self.Edges[i].BackgroundColor3 = if color == ink then Color3.fromHex("BEB1FF") else Color3.new(1, 1, 1)
 	end
