@@ -239,7 +239,7 @@ function Painting.Stroke(self: Painting, a: Vector2, b: Vector2, brush: Raster.B
 			end
 			return
 		end
-		local pad = math.ceil(brush.Radius * size.X / NORMAL.X * (if brush.Tool == "Stamp" then 3 else 1.5)) + 1
+		local pad = math.ceil(brush.Radius * size.X / NORMAL.X * 1.5) + 1
 		local bounds = {
 			Left = math.max(0, math.floor(math.min(start.X, stop.X)) - pad),
 			Top = math.max(0, math.floor(math.min(start.Y, stop.Y)) - pad),

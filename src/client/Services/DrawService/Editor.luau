@@ -15,20 +15,7 @@ local Raster = require(script.Parent.Raster)
 local Editor = {}
 Editor.__index = Editor
 
-local tools = { "Brush", "Pencil", "Airbrush", "Eraser", "Fill", "Line", "Picker", "Lasso", "Stamp", "Pan" }
-local hints = {
-	Brush = "Drag to paint",
-	Pencil = "Drag to sketch",
-	Airbrush = "Hold to build up shading",
-	Eraser = "Drag to remove ink",
-	Fill = "Tap to fill on the active layer",
-	Line = "Drag between two points",
-	Picker = "Tap the paper to sample a color",
-	Lasso = "Trace around part of the drawing",
-	Move = "Drag to move the selection",
-	Stamp = "Tap to place a stamp",
-	Pan = "Drag to pan. Tap the zoom % to reset.",
-}
+local tools = { "Brush", "Pencil", "Airbrush", "Eraser", "Fill", "Line", "Picker", "Lasso", "Pan" }
 local white, ink, purple = Color3.new(1, 1, 1), Color3.fromHex("282541"), Color3.fromHex("6849E8")
 local soft = Color3.fromHex("F1EFFF")
 
@@ -51,7 +38,6 @@ function Editor.new(view: View.View, painting: Painting.Painting, notice: (strin
 		Mirror = "Off",
 		Global = false,
 		Square = false,
-		Stamp = "Star",
 	}
 	local context = Instance.new("InputContext")
 	context.Name = "SketchbookInputs"
@@ -71,16 +57,13 @@ function Editor.new(view: View.View, painting: Painting.Painting, notice: (strin
 		LayerRows = {},
 		Context = context,
 		Sample = sample,
-		Sizes = { Eraser = 15, Airbrush = 22, Pencil = 3, Stamp = 14 },
+		Sizes = { Eraser = 15, Airbrush = 22, Pencil = 3 },
 		Previous = "Brush",
 		AirTime = 0,
 	}, Editor)
 end
 
 function Editor:Select(tool)
-	if tool == "Stamp" and not Access("StampTool") then
-		return
-	end
 	local b = self.Brush
 	self.Painting:Deselect()
 	if tool == "Picker" and b.Tool ~= "Picker" then
@@ -97,7 +80,7 @@ function Editor:Preview()
 		return
 	end
 	local key = table.concat(
-		{ brush.Tool, brush.Radius, brush.Color:ToHex(), brush.Transparency, tostring(brush.Square), brush.Stamp },
+		{ brush.Tool, brush.Radius, brush.Color:ToHex(), brush.Transparency, tostring(brush.Square) },
 		":"
 	)
 	if self.SampleKey == key then
@@ -116,11 +99,8 @@ function Editor:Preview()
 		end
 		buffer.copy(pixels, 0, before)
 	end
-	style.Radius *= (if style.Tool == "Stamp" then 0.15 else 0.45) * 768 / width
-	if style.Tool == "Stamp" then
-		local p = Vector2.new(width / 2, 21)
-		Raster.stroke(pixels, before, size, p, p, style)
-	elseif style.Tool == "Airbrush" then
+	style.Radius *= 0.45 * 768 / width
+	if style.Tool == "Airbrush" then
 		for x = 22, width - 22, 2 do
 			local p = Vector2.new(x, 21)
 			Raster.stroke(pixels, before, size, p, p, style)
@@ -177,28 +157,25 @@ function Editor:Refresh()
 		return
 	end
 	local root, body = view.Root, view.Body
-	local current = if painting.Selection then "Move" else b.Tool
-	root.Footer.Hint.Text = current .. "    /    " .. hints[current]
-	for _, name in tools do
-		local t = body.Controls[name]
-		local selected = name == b.Tool
-		t.BackgroundColor3 = if selected then purple else Color3.fromHex("F5F4FC")
-		t.Caption.TextColor3 = if selected then white else ink
-		for _, segment in t.Icon:GetChildren() do
-			segment.BackgroundColor3 = t.Caption.TextColor3
-		end
+	local function highlight(button, active)
+		button.BackgroundColor3 = if active then purple else Color3.fromHex("F5F4FC")
+		button.Icon.ImageColor3 = if active then white else ink
 	end
-	body.Controls.Stamp.Visible = Access("StampTool")
-	body.Mirror.Visible = Access("ToolsPlus")
-	body.Mirror.Text = "      " .. (if b.Mirror == "Off" then "Mirror off" else b.Mirror)
-	body.Mirror.BackgroundColor3 = if b.Mirror == "Off" then soft else Color3.fromHex("DBD4FF")
+	for _, name in tools do
+		highlight(root.Tools[name], name == b.Tool)
+	end
+	local mirror = root.Tools.Mirror
+	mirror.Visible = Access("ToolsPlus")
+	highlight(mirror, b.Mirror ~= "Off")
+	mirror.Icon.Rotation = if b.Mirror == "Horizontal" then 90 else 0
+	mirror:SetAttribute("Tooltip", "Mirror · " .. b.Mirror)
+	root.Tools.Lasso:SetAttribute("Tooltip", if painting.Selection then "Move selection" else "Lasso")
 	local vertical = b.Mirror == "Vertical"
 	view.Canvas.Guide.Size = if vertical then UDim2.new(0, 1, 1, 0) else UDim2.new(1, 0, 0, 1)
 	view.Canvas.Guide.Position = if vertical then UDim2.fromScale(0.5, 0) else UDim2.fromScale(0, 0.5)
 	local options = {
 		Line = if b.Square then "Square ends" else "Round ends",
 		Fill = if b.Global then "Global fill" else "Local fill",
-		Stamp = b.Stamp,
 		Lasso = if painting.Selection then "Deselect" else "Trace area",
 	}
 	body.Option.Visible = options[b.Tool] ~= nil
@@ -206,9 +183,9 @@ function Editor:Refresh()
 	body.Option.Interactable = b.Tool ~= "Lasso" or painting.Selection ~= nil
 	body.Sample.Size = UDim2.fromOffset(if body.Option.Visible then 112 else 236, 42)
 	body.Width.Text = "Size   " .. b.Radius * 2
-	body.Percent.Text = math.round(b.Transparency * 100) .. "%"
+	body.Percent.Text = math.round((1 - b.Transparency) * 100) .. "%"
 	View.slider(body.WidthSlider, (b.Radius - 1) / 39)
-	View.slider(body.AlphaSlider, b.Transparency)
+	View.slider(body.AlphaSlider, 1 - b.Transparency)
 	for _, r in { 2, 6, 15, 28 } do
 		local t = body["Radius" .. r]
 		t.Visible = Access("PalettesPlus")
@@ -221,9 +198,7 @@ function Editor:Refresh()
 		local t = root.Header[name]
 		t.Interactable = enabled
 		t.TextTransparency = if enabled then 0 else 0.6
-		for _, part in t.Icon:GetChildren() do
-			part.BackgroundTransparency = t.TextTransparency
-		end
+		t.Icon.ImageTransparency = t.TextTransparency
 	end
 	self.Palette:Refresh()
 	self:Preview()
@@ -304,7 +279,7 @@ function Editor:Canvas(start: Vector2, grip: (Vector2) -> ())
 			else
 				painting:Lasso(pixel, not first)
 			end
-		elseif tool == "Stamp" or tool == "Fill" then
+		elseif tool == "Fill" then
 			painting:Begin()
 			painting:Stroke(pixel, pixel, b)
 			self.OnMove = nil
@@ -489,14 +464,15 @@ function Editor:Bind(action, perform, connections, grip, rotate)
 		end
 	end)
 	for _, name in tools do
-		action(body.Controls[name], function()
+		action(root.Tools[name], function()
 			self:Select(name)
-			if view.Compact and name ~= "Line" and name ~= "Stamp" and name ~= "Fill" then
+			if view.Panel then
 				view:Open(nil)
 			end
 		end)
 	end
-	action(body.Mirror, function()
+	view:BindTooltips(connections)
+	action(root.Tools.Mirror, function()
 		if Access("ToolsPlus") then
 			b.Mirror = if b.Mirror == "Off" then "Vertical" elseif b.Mirror == "Vertical" then "Horizontal" else "Off"
 		end
@@ -506,20 +482,15 @@ function Editor:Bind(action, perform, connections, grip, rotate)
 			b.Square = not b.Square
 		elseif b.Tool == "Fill" then
 			b.Global = not b.Global
-		elseif b.Tool == "Stamp" then
-			b.Stamp = if b.Stamp == "Star" then "Heart" elseif b.Stamp == "Heart" then "Bolt" else "Star"
 		elseif b.Tool == "Lasso" then
 			painting:Deselect()
-		end
-		if view.Compact then
-			view:Open(nil)
 		end
 	end)
 	drag(body.WidthSlider, function(p)
 		b.Radius = 1 + math.round(p.X * 39)
 	end)
 	drag(body.AlphaSlider, function(p)
-		b.Transparency = math.round(p.X * 100) / 100
+		b.Transparency = math.round((1 - p.X) * 100) / 100
 	end)
 	for _, control in { view.Rotate, view.Sideways } do
 		drag(control, function(p)
@@ -549,34 +520,22 @@ function Editor:Bind(action, perform, connections, grip, rotate)
 		view.Focus = false
 		view:Layout()
 	end)
-	action(root.Footer.Zoom.In, function()
+	action(root.Header.Zoom.In, function()
 		view:Magnify(1.25)
 	end)
-	action(root.Footer.Zoom.Out, function()
+	action(root.Header.Zoom.Out, function()
 		view:Magnify(0.8)
 	end)
-	action(root.Footer.Zoom.Reset, function()
+	action(root.Header.Zoom.Reset, function()
 		view:Magnify(0)
 	end)
-	action(root.Rail.Menu, function()
-		view:Open("Tools")
+	action(body.Settings, function()
+		view:Open("Preferences")
 	end)
-	action(root.Rail.Eraser, function()
-		self:Select(if b.Tool == "Eraser" then "Brush" else "Eraser")
-		view:Open(nil)
-	end)
-	for _, bar in { root.Rail, body } do
-		action(bar.Color, function()
-			view:Open("Colors")
-		end)
-		action(bar.Settings, function()
-			view:Open("Preferences")
-		end)
-	end
-	action(root.Rail.Layers, function()
+	action(body.Layers, function()
 		view:Open("LayerPanel")
 	end)
-	for _, panel in { root.Colors, root.Preferences, root.Reference } do
+	for _, panel in { root.Preferences, root.LayerPanel } do
 		action(panel.Close, function()
 			view:Open(nil)
 		end)
@@ -609,7 +568,6 @@ end
 function Editor:Destroy()
 	self:Finish()
 	self.Context:Destroy()
-	self.Palette:Destroy()
 	if self.Sample then
 		self.Sample:Destroy()
 	end

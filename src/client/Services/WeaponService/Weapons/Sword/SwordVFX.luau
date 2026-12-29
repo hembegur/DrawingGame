@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local templates = ReplicatedStorage.VFX
+local strike = require(ReplicatedStorage.Shared.Sword).M1
 local SwordVFX = {}
 
 -- M1 follows the attacker. Focused Slash uses its fixed world launch frame.
@@ -15,6 +16,12 @@ function SwordVFX.swing(frame: CFrame, root: BasePart?)
 	local cuts = slash.CUTS
 	cuts.Enabled = false
 	cuts.LockedToPart = root ~= nil
+	if root then
+		-- Yaw leaves the emitter's up axis unchanged. Rotate the flipbook
+		-- in its own plane so the arc sweeps toward the character's front.
+		cuts.Rotation = NumberRange.new(180)
+		cuts.Size = NumberSequence.new(strike.Box.X)
+	end
 	slash.Parent = root or workspace.Terrain
 	cuts:Emit(1)
 	Debris:AddItem(slash, cuts.Lifetime.Max)

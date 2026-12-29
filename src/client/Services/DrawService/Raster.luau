@@ -11,7 +11,6 @@ export type Brush = {
 	Square: boolean,
 	Global: boolean,
 	Mirror: string,
-	Stamp: string,
 }
 
 function Raster.color(pixel: number): Color3
@@ -72,39 +71,6 @@ function Raster.spans(size: Vector2, points: { Vector2 }, visit: (number, number
 	end
 end
 
-local function stamp(center: Vector2, radius: number, shape: string): { Vector2 }
-	local points = {}
-	if shape == "Bolt" then
-		for _, p in
-			{
-				Vector2.new(0.6, -1),
-				Vector2.new(-0.7, 0.15),
-				Vector2.new(-0.1, 0.15),
-				Vector2.new(-0.55, 1),
-				Vector2.new(0.75, -0.22),
-				Vector2.new(0.12, -0.22),
-			}
-		do
-			table.insert(points, center + p * radius)
-		end
-	elseif shape == "Heart" then
-		for i = 0, 63 do
-			local t = i * math.pi / 32
-			local y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
-			table.insert(points, center + Vector2.new(math.sin(t) ^ 3, -(y + 2) / 16) * radius)
-		end
-	else
-		for i = 0, 9 do
-			local t = i * math.pi / 5
-			table.insert(
-				points,
-				center + Vector2.new(math.sin(t), -math.cos(t)) * radius * (if i % 2 == 0 then 1 else 0.45)
-			)
-		end
-	end
-	return points
-end
-
 -- Solid strokes sample the pre-stroke layer, so overlaps within one gesture
 -- don't darken translucent ink. The airbrush deliberately accumulates dabs.
 function Raster.stroke(pixels: buffer, before: buffer?, size: Vector2, a: Vector2, b: Vector2, brush: Brush)
@@ -123,14 +89,6 @@ function Raster.stroke(pixels: buffer, before: buffer?, size: Vector2, a: Vector
 			end
 			buffer.writeu32(pixels, index, Raster.over(base, rgb + alpha * 16777216))
 		end
-	end
-	if tool == "Stamp" then
-		Raster.spans(size, stamp(b, radius * 3, brush.Stamp), function(y, first, last)
-			for x = first, last do
-				paint(4 * (y * size.X + x), opacity)
-			end
-		end)
-		return
 	end
 
 	local dx, dy = b.X - a.X, b.Y - a.Y

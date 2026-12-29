@@ -14,8 +14,9 @@ function Strike.play(animations: Animations.Animations?, character: Model, elaps
 	if animations then
 		animations:Play("SlashAnim", move.Cooldown)
 	end
-	local offset = CFrame.new(0, 0, -move.Box.Z / 2) * CFrame.Angles(0, 0, -0.4)
-	VFX.swing(offset * CFrame.Angles(0, math.pi, 0), root)
+	-- The crescent is on the leading edge of the texture, ahead of its pivot.
+	local offset = CFrame.new(0, 0, -move.Box.Z / 4) * CFrame.Angles(0, 0, -0.4)
+	VFX.swing(offset, root)
 end
 
 return Strike

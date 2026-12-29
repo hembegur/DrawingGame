@@ -8,7 +8,6 @@ View.__index = View
 
 export type Mode = "Draw" | "Grip" | "Preview" | "Hold"
 local off = UDim2.fromOffset
-local panelHeights = { Colors = 498, Preferences = 310, Reference = 390 }
 
 -- Public bindings for DrawService. The two container trees are authored in Studio.
 export type View = {
@@ -62,28 +61,6 @@ local function setupRotation(cutout, body)
 	end
 end
 
-local function setupLayers(panel, body)
-	body.Layers.Visible = false
-	body.Settings.Position, body.Settings.Size = off(16, 568), off(236, 39)
-	body.Settings.Icon.Position = off(70, 9)
-	panel.Close.Visible = false
-	panel.Heading.Text = "LAYERS"
-	panel.Heading.TextSize = body.Heading.TextSize
-	panel.Heading.TextColor3 = body.Heading.TextColor3
-	panel.Heading.Position, panel.Heading.Size = off(16, 10), off(72, 36)
-	local page = panel.Page
-	page.Position, page.Size = off(0, 0), UDim2.fromScale(1, 1)
-	page.CanvasSize = off(0, 0)
-	page.ScrollingEnabled = false
-	page.Add.Text = "+ Add"
-	page.Add.Position, page.Add.Size = off(92, 10), off(76, 36)
-	page.DeleteLayer.Text = "Delete"
-	page.DeleteLayer.Position, page.DeleteLayer.Size = off(176, 10), off(76, 36)
-	page.Rows.Position = off(10, 56)
-	page.Rows.Size = UDim2.new(1, -20, 1, -64)
-	page.Rows.ScrollingDirection = Enum.ScrollingDirection.Y
-end
-
 function View.slider(control, t)
 	control.Track.Progress.Size = UDim2.fromScale(t, 1)
 	control.Track.Thumb.Position = UDim2.fromScale(t, 0.5)
@@ -101,13 +78,10 @@ function View.new(): View
 	local root = screen:WaitForChild("Workspace") :: Frame
 	local header = root:WaitForChild("Header")
 	local canvas = root:WaitForChild("Stage").PaperArea.Paper
-	local body = root:WaitForChild("Tools").Body
+	local body = root:WaitForChild("Inspector").Body
 	local cutout = root.Cutout
 	if not cutout.Rotate:FindFirstChild("Track") then
 		setupRotation(cutout, body)
-	end
-	if body.Layers.Visible or root.LayerPanel.Close.Visible then
-		setupLayers(root.LayerPanel, body)
 	end
 	local inks, edges = {}, {}
 	for i = 1, 8 do
@@ -160,7 +134,7 @@ function View:PositionPaper()
 	self.Offset = pan
 	stage.PaperArea.Size = off(width, height)
 	stage.PaperArea.Position = UDim2.new(0.5, pan.X, 0.5, pan.Y)
-	self.Root.Footer.Zoom.Reset.Text = math.round(self.Zoom * 100) .. "%"
+	self.Root.Header.Zoom.Reset.Text = math.round(self.Zoom * 100) .. "%"
 end
 
 function View:Magnify(factor, point)
@@ -177,11 +151,49 @@ function View:Magnify(factor, point)
 	self:PositionPaper()
 end
 
+-- Tool names live on the Studio buttons. Use one floating label so a
+-- ScrollingFrame or the edge of the toolbar can't clip the text.
+function View:BindTooltips(connections)
+	local root = self.Root
+	local tip = root.Tooltip
+	local hovered
+	for _, button in root:GetDescendants() do
+		if not button:IsA("GuiButton") or not button:GetAttribute("Tooltip") then
+			continue
+		end
+		local function show()
+			hovered = button
+			local pos = button.AbsolutePosition - root.AbsolutePosition
+			local size = button.AbsoluteSize
+			local left = pos.X + size.X / 2 > root.AbsoluteSize.X / 2
+			tip.Text = button:GetAttribute("Tooltip")
+			tip.AnchorPoint = Vector2.new(if left then 1 else 0, 0.5)
+			tip.Position = off(if left then pos.X - 8 else pos.X + size.X + 8, pos.Y + size.Y / 2)
+			tip.Visible = true
+		end
+		local function hide()
+			if hovered == button then
+				hovered = nil
+				tip.Visible = false
+			end
+		end
+		table.insert(connections, button.MouseEnter:Connect(show))
+		table.insert(connections, button.MouseLeave:Connect(hide))
+		table.insert(connections, button.SelectionGained:Connect(show))
+		table.insert(connections, button.SelectionLost:Connect(hide))
+		table.insert(connections, button:GetAttributeChangedSignal("Tooltip"):Connect(function()
+			if hovered == button then
+				tip.Text = button:GetAttribute("Tooltip")
+			end
+		end))
+	end
+end
+
 local function layoutHeader(self, width, height)
 	local header = self.Root.Header
 	local draw = self.Mode == "Draw"
 	local small = width < 720
-	local tiny = width < 490
+	local tiny = width < 558
 	local gap = if tiny then 4 else 8
 	local right = width - gap
 	local function place(button, w)
@@ -193,6 +205,7 @@ local function layoutHeader(self, width, height)
 		button.Position = off(right, (height - 38) / 2)
 		right -= gap
 	end
+	header.Zoom.Visible = draw
 	if draw then
 		self.Create.Text = if small then "Create" else "Create Tool"
 		place(self.Create, if tiny then 62 elseif small then 82 else 122)
@@ -202,9 +215,10 @@ local function layoutHeader(self, width, height)
 		for _, name in { "Redo", "Undo" } do
 			local t = header[name]
 			t.Text = if small then "" else "      " .. name
-			t.Icon.Position = off(if small then 9 else 8, 8)
+			t.Icon.Position = off(if small then 20 else 18, 19)
 			place(t, if small then 40 else 84)
 		end
+		place(header.Zoom, if tiny then 132 else 158)
 	else
 		place(self.Proceed, if tiny then 76 else 106)
 		place(self.Back, if tiny then 56 else 80)
@@ -224,20 +238,100 @@ local function layoutHeader(self, width, height)
 		else "Tap the drawing to set the grip"
 end
 
+-- Portrait screens keep the entire width for the paper below the controls.
+-- The 56px buttons form a second column on short screens.
+local function layoutPanels(self, w, top, available, gap)
+	local root = self.Root
+	local inspector, tools = root.Inspector, root.Tools
+	local layers, prefs = root.LayerPanel, root.Preferences
+	local visible = self.Mode == "Draw" and not self.Focus
+	local stacked = w < root.AbsoluteSize.Y
+	local double = stacked or available < 500
+	local dockLayers = if stacked then w >= 710 else available >= 510
+	local panelScale = math.clamp(available / 736, 0.74, 1)
+	local toolWidth = if double then 138 else 76
+	local toolHeight = if stacked then 364 elseif double then 324 else 634
+	local toolScale = math.min(if double then 0.84 else 1, available / toolHeight)
+	if stacked then
+		local rowWidth = 268 + toolWidth + (if dockLayers then 268 + gap else 0)
+		panelScale = math.min(1, (w - 3 * gap) / rowWidth, available * 0.56 / toolHeight)
+		toolScale = panelScale
+	elseif not dockLayers then
+		panelScale = 0.8
+	end
+	local panelWidth = math.round(268 * panelScale)
+	local barWidth = math.round(toolWidth * toolScale)
+	local panelX = if self.Left then w - gap - panelWidth else gap
+	local barX = if self.Left then gap else w - gap - barWidth
+
+	tools.Visible = visible
+	tools.Scale.Scale = toolScale
+	tools.Grid.FillDirectionMaxCells = if double then 2 else 1
+	tools.Grid.CellPadding = off(6, if stacked then 16 else 6)
+	tools.Position, tools.Size = off(barX, top), off(toolWidth, toolHeight)
+
+	local height = if stacked then toolHeight else math.floor(available / panelScale)
+	local bodyHeight = math.min(self.Body.CanvasSize.Y.Offset, height)
+	if dockLayers then
+		if not stacked then
+			bodyHeight = math.min(bodyHeight, height - math.ceil(gap / panelScale) - 112)
+		end
+		if self.Panel == "LayerPanel" then
+			self.Panel = nil
+		end
+	elseif bodyHeight >= 364 and bodyHeight < 410 then
+		-- End below the swatches instead of clipping the size presets.
+		bodyHeight = 364
+	end
+	inspector.Visible = visible
+	inspector.Scale.Scale = panelScale
+	inspector.Position, inspector.Size = off(panelX, top), off(268, bodyHeight)
+	self.Body.Layers.Visible = not dockLayers
+
+	local popupX = if self.Left then panelX - 268 - gap else panelX + panelWidth + gap
+	popupX = math.clamp(popupX, gap, math.max(gap, w - 268 - gap))
+	prefs.Visible = visible and self.Panel == "Preferences"
+	prefs.Position, prefs.Size = off(popupX, top), off(268, math.min(available, 374))
+	layers.Visible = visible and (dockLayers or self.Panel == "LayerPanel")
+	layers.Close.Visible = not dockLayers
+	layers.Scale.Scale = if dockLayers then panelScale else 1
+	layers.Heading.Visible = dockLayers
+	if stacked and dockLayers then
+		local layerX = if self.Left then panelX - gap - panelWidth else panelX + gap + panelWidth
+		layers.Position, layers.Size = off(layerX, top), off(268, bodyHeight)
+	elseif dockLayers then
+		local y = math.round(bodyHeight * panelScale) + gap
+		layers.Position = off(panelX, top + y)
+		layers.Size = off(268, math.min(296, (available - y) / panelScale))
+	else
+		layers.Position, layers.Size = off(popupX, top), off(268, math.min(available, 296))
+	end
+
+	if stacked then
+		local reserved = math.round(toolHeight * toolScale) + gap
+		return gap, top + reserved, w - 2 * gap, available - reserved
+	end
+	local left = if self.Left then barWidth else panelWidth
+	return left + 2 * gap, top, w - panelWidth - barWidth - 4 * gap, available
+end
+
 function View:Layout()
 	local root = self.Root
 	local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
+	if w <= 0 or h <= 0 then
+		return
+	end
+	root.Tooltip.Visible = false
 	local draw = self.Mode == "Draw"
 	local preview = self.Mode == "Preview"
 	local compact = w < 760 or h < 460
 	local gap = if compact then 6 elseif h < 750 then 8 else 16
 	local head = if compact then 46 else 58
-	-- Share the top row with Roblox's menu when there is room. On narrow
-	-- screens the header needs its own row so Back and Equip stay tappable.
 	local headerX, headerY = gap, gap
+	local minWidth = if self.Hold.Visible then 444 else 394
 	if root.AbsolutePosition.Y < 0 then
 		local menuWidth = GuiService.TopbarInset.Min.X
-		if w - menuWidth - gap * 2 >= 320 then
+		if w - menuWidth - gap * 2 >= 360 then
 			headerX += menuWidth
 		else
 			headerY -= root.AbsolutePosition.Y
@@ -245,67 +339,38 @@ function View:Layout()
 	end
 	local top = headerY + head + gap
 	local available = math.max(80, h - top - gap)
-	self.Compact = compact
+	local headerWidth = w - headerX - gap
+	local scale = if draw then math.min(1, headerWidth / minWidth) else 1
 	root.Header.Visible = not self.Focus
-	root.Header.Position = off(headerX, headerY)
-	root.Header.Size = off(w - headerX - gap, head)
-	layoutHeader(self, w - headerX - gap, head)
+	root.Header.Scale.Scale = scale
+	root.Header.Position = off(headerX, headerY + head * (1 - scale) / 2)
+	root.Header.Size = off(headerWidth / scale, head)
+	layoutHeader(self, headerWidth / scale, head)
 
-	local side = if self.Left then w - gap - 268 else gap
-	local rail = root.Rail
-	rail.Visible = draw and compact and not self.Focus
-	rail.Position = off(if self.Left then w - gap - 54 else gap, top)
-	rail.Scale.Scale = math.min(1, available / 236)
-	local tools, layers = root.Tools, root.LayerPanel
-	local stackX = side
-	if compact then
-		stackX = if self.Left then math.max(gap, side - 60) else math.min(gap + 60, w - 268 - gap)
-	end
-	tools.Visible = draw and not self.Focus and (not compact or self.Panel == "Tools" or self.Panel == "LayerPanel")
-	layers.Visible = tools.Visible
-	local minimum = if available < 360 then 108 else 152
-	local layerHeight = math.clamp(available - gap - 620, minimum, 284)
-	if compact and self.Panel == "LayerPanel" then
-		layerHeight = math.clamp(available - gap - 104, minimum, 284)
-	end
-	local toolsHeight = math.min(620, math.max(1, available - gap - layerHeight))
-	tools.Position, tools.Size = off(stackX, top), off(268, toolsHeight)
-	layers.Position, layers.Size = off(stackX, top + toolsHeight + gap), off(268, layerHeight)
-	for name, height in panelHeights do
-		local panel = root[name]
-		panel.Visible = draw and not self.Focus and self.Panel == name
-		local x = if self.Left then side - 280 else side + 280
-		if compact then
-			x = if self.Left then side - 60 else gap + 60
-		end
-		panel.Position = off(math.clamp(x, gap, math.max(gap, w - gap - 268)), top)
-		panel.Size = off(268, math.min(available, height))
-	end
-
+	local x, y, width, height = layoutPanels(self, w, top, available, gap)
 	local grip = root.Cutout
 	grip.Visible = not draw
-	grip.Position = off(side, top)
-	grip.Size = off(268, if preview then 212 else 96)
-	if compact and not preview then
-		grip.Position = off((w - 268) / 2, h - grip.Size.Y.Offset - gap)
-	elseif preview and w < 620 and h > w then
-		-- Leave the bottom center free for the equipped tool's hotbar slot.
-		grip.Position = off((w - 268) / 2, math.max(top, h - grip.Size.Y.Offset - 80))
+	if not draw then
+		grip.Position = off(if self.Left then w - gap - 268 else gap, top)
+		grip.Size = off(268, if preview then 212 else 96)
+		x, y, width, height = gap, top, w - 2 * gap, available
+		if not compact then
+			width -= 268 + gap
+			if not self.Left then
+				x += 268 + gap
+			end
+		elseif not preview then
+			grip.Position = off((w - 268) / 2, h - 96 - gap)
+			height -= 102
+		elseif w < 620 and h > w then
+			grip.Position = off((w - 268) / 2, math.max(top, h - 212 - 80))
+		end
 	end
 	self.Length.Visible, self.Rotate.Visible, self.Sideways.Visible = preview, preview, preview
-
-	local reserved = if compact then (if draw then 60 else 0) else 268 + gap
-	local x = if self.Left then gap else gap + reserved
-	local width = w - reserved - gap * 2
-	local footer = root.Footer
-	footer.Visible = draw and not self.Focus
-	footer.Position = off(x + 6, h - 42 - gap)
-	footer.Size = off(width - 12, 42)
-	footer.Hint.Visible = width >= 574
 	root.Restore.Visible = self.Focus
-	local bottom = if draw then 44 + gap elseif compact then 102 else 0
-	root.Stage.Position = if self.Focus then off(0, 0) else off(x, top)
-	root.Stage.Size = if self.Focus then off(w, h) else off(width, math.max(32, available - bottom))
+	root.Restore.Position = off(w - root.Restore.Size.X.Offset - gap, headerY)
+	root.Stage.Position = if self.Focus then off(0, 0) else off(x, y)
+	root.Stage.Size = if self.Focus then off(w, h) else off(math.max(32, width), math.max(32, height))
 	self:PositionPaper()
 end
 
