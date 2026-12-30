@@ -6,12 +6,16 @@ local Players = game:GetService("Players")
 local View = {}
 View.__index = View
 
-export type Mode = "Draw" | "Grip" | "Preview" | "Hold"
+export type Mode = "Choose" | "Draw" | "Grip" | "Preview" | "Hold"
 local off = UDim2.fromOffset
 
 -- Public bindings for DrawService. The two container trees are authored in Studio.
 export type View = {
 	Screen: ScreenGui,
+	Inventory: Frame,
+	Tabs: Frame,
+	Weapon: string,
+	Page: string,
 	Root: Frame,
 	Canvas: ImageLabel,
 	Body: ScrollingFrame,
@@ -91,6 +95,10 @@ function View.new(): View
 	end
 	local self = setmetatable({
 		Screen = screen,
+		Inventory = screen:WaitForChild("Inventory"),
+		Tabs = root:WaitForChild("Equipment"),
+		Weapon = "Sword",
+		Page = "Sword",
 		Root = root,
 		Canvas = canvas,
 		Body = body,
@@ -118,7 +126,7 @@ function View.new(): View
 			self:Layout()
 		end
 	end)
-	self:Show("Draw", false)
+	self:Show("Choose", false)
 	return self
 end
 
@@ -233,7 +241,7 @@ local function layoutHeader(self, width, height)
 	title.Visible = right - left > (if small then 94 else 142)
 	title.Text = if draw
 		then "Sketchbook"
-		elseif self.Mode == "Preview" then "Sword • Free"
+		elseif self.Mode == "Preview" then self.Weapon .. " • Free"
 		elseif right - left < 370 then "Tap for grip"
 		else "Tap the drawing to set the grip"
 end
@@ -338,6 +346,38 @@ function View:Layout()
 		end
 	end
 	local top = headerY + head + gap
+	local panel = self.Inventory.Panel
+	local inset = math.max(0, -root.AbsolutePosition.Y)
+	local portrait = h - inset > w * 1.38
+	local pw, ph = if portrait then 380 else 620, if portrait then 770 else 430
+	panel.Size = off(pw, ph)
+	panel.Title.Size, panel.Hint.Size = off(pw, 48), off(pw, 28)
+	panel.Title.TextSize = if portrait then 30 else 36
+	panel.Hint.TextSize = if portrait then 14 else 17
+	for i, name in { "Sword", "Crossbow" } do
+		local pos = if portrait then off(45, 97 + (i - 1) * 340) else off(10 + (i - 1) * 310, 97)
+		panel[name].Position = pos
+		panel[name .. "Shadow"].Position = pos + off(0, 6)
+	end
+	panel.Fit.Scale = math.min(1.18, (w - 16) / pw, (h - inset - 12) / ph)
+	panel.Position = UDim2.new(0.5, 0, 0.5, inset / 2)
+	local tabs = self.Tabs
+	tabs.Visible = draw and not self.Focus
+	if tabs.Visible then
+		local crossbow = self.Weapon == "Crossbow"
+		local width = if crossbow then 462 else 238
+		local fit = math.min(1, (w - gap * 2) / width)
+		tabs.Fit.Scale = fit
+		tabs.Position = off((w - width * fit) / 2, top)
+		tabs.Main.Text = self.Weapon
+		tabs.Arrow.Visible, tabs.Trap.Visible = crossbow, crossbow
+		for _, tab in { tabs.Main, tabs.Arrow, tabs.Trap } do
+			local active = self.Page == (if tab == tabs.Main then self.Weapon else tab.Name)
+			tab.BackgroundColor3 = Color3.fromHex(if active then "6849E8" else "FFFFFF")
+			tab.TextColor3 = Color3.fromHex(if active then "FFFFFF" else "2D264A")
+		end
+		top += math.ceil(36 * fit) + gap
+	end
 	local available = math.max(80, h - top - gap)
 	local headerWidth = w - headerX - gap
 	local scale = if draw then math.min(1, headerWidth / minWidth) else 1
@@ -394,7 +434,8 @@ function View:Show(mode: Mode, saved: boolean)
 	self.Marker.Visible = mode == "Grip"
 	root.Stage.Visible = not preview
 	root.BackgroundTransparency = if preview then 1 else 0
-	root.Visible = mode ~= "Hold"
+	self.Inventory.Visible = mode == "Choose"
+	root.Visible = mode ~= "Hold" and mode ~= "Choose"
 	self.Reopen.Visible = mode == "Hold"
 	self.Notice.Visible = false
 	self:Layout()

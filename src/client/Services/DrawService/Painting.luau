@@ -13,6 +13,7 @@ local MAXIMUM = Raster.MaxSize
 
 type Layer = { Name: string, Visible: boolean, Pixels: buffer? }
 type State = { Layers: { Layer }, Active: number }
+type Page = State & { Size: Vector2, Serial: number, Undo: { State }, Redo: { State } }
 type Bounds = { Left: number, Top: number, Right: number, Bottom: number }
 type Selection = { Points: { Vector2 }, Rows: { { number } }, Offset: Vector2, Base: buffer? }
 
@@ -23,6 +24,8 @@ export type Painting = typeof(setmetatable(
 		Active: number,
 		Selection: Selection?,
 		_serial: number,
+		_page: string,
+		_pages: { [string]: Page },
 		_undo: { State },
 		_redo: { State },
 		_dirty: Bounds?,
@@ -46,6 +49,8 @@ function Painting.new(): Painting
 		Layers = { newLayer(1) },
 		Active = 1,
 		_serial = 1,
+		_page = "Sword",
+		_pages = {} :: { [string]: Page },
 		_undo = {} :: { State },
 		_redo = {} :: { State },
 	}, Painting) :: Painting
@@ -373,7 +378,39 @@ function Painting.ToggleQuality(self: Painting): boolean
 	return true
 end
 
+-- Only the open page needs an EditableImage. Retain the other layer buffers and undo histories.
+function Painting.Switch(self: Painting, name: string): boolean
+	if self._page == name then return true end
+	local page = self._pages[name]
+	local size = self.Image.Size
+	local image = self.Image
+	if page and page.Size ~= size then
+		local nextImage = AssetService:CreateEditableImage({ Size = page.Size })
+		if not nextImage then return false end
+		image:Destroy()
+		self.Image = nextImage
+	end
+	self._pages[self._page] = {
+		Layers = self.Layers, Active = self.Active, Size = size, Serial = self._serial,
+		Undo = self._undo, Redo = self._redo,
+	}
+	self._page = name
+	self._pages[name] = nil
+	if page then
+		self.Layers, self.Active, self._serial = page.Layers, page.Active, page.Serial
+		self._undo, self._redo = page.Undo, page.Redo
+	else
+		self.Layers, self.Active, self._serial = { newLayer(1) }, 1, 1
+		self._undo, self._redo = {}, {}
+	end
+	self._dirty = nil
+	mark(self)
+	self:Flush()
+	return true
+end
+
 function Painting.Destroy(self: Painting)
+	table.clear(self._pages)
 	table.clear(self.Layers)
 	table.clear(self._undo)
 	table.clear(self._redo)

@@ -2,7 +2,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local move = require(ReplicatedStorage.Shared.Sword).Spin
-local Animations = require(script.Parent.Parent.Animations)
+local Animations = require(script.Parent.Parent.Parent.Animations)
 local VFX = require(script.Parent.Parent.SwordVFX)
 
 local SwordSpin = {}

@@ -3,7 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Moveset = require(ReplicatedStorage.Shared.Sword)
-local Animations = require(script.Animations)
+local Animations = require(script.Parent.Animations)
 local Strike = require(script.Skills.Strike)
 local Spin = require(script.Skills.SwordSpin)
 local Slash = require(script.Skills.FocusedSlash)
@@ -34,7 +34,7 @@ function Sword.Equip(self: Sword, character: Model)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
 	if not self._animations and animator then
-		self._animations = Animations.new(animator)
+		self._animations = Animations.new(animator, ReplicatedStorage.Animations.Sword)
 	end
 	if self._animations then
 		self._animations:Equip()

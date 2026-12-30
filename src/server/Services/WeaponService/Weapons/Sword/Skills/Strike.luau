@@ -28,7 +28,7 @@ function Strike.cast(character: Model, tool: Tool, humanoid: Humanoid, root: Bas
 	connection = RunService.Heartbeat:Connect(function()
 		if workspace:GetServerTimeNow() >= started + move.Duration
 			or tool.Parent ~= character or root.Parent ~= character or humanoid.Health <= 0
-			or not character:IsDescendantOf(workspace) then
+			or humanoid:GetAttribute("StunUntil") or not character:IsDescendantOf(workspace) then
 			connection:Disconnect()
 			volume:Destroy()
 			hitbox:Destroy()

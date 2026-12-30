@@ -1,6 +1,7 @@
 --!strict
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Effects = require(game.ServerScriptService.Server.Services.StatusEffectService)
 local Sword = require(ReplicatedStorage.Shared.Sword)
 local Hits = require(script.Parent.Parent.Hits)
 
@@ -8,9 +9,8 @@ local SwordSpin = {}
 
 function SwordSpin.start(character: Model, tool: Tool, humanoid: Humanoid, root: BasePart, onEnd: () -> ()): () -> ()
 	local move = Sword.Spin
-	local speed, rotate = humanoid.WalkSpeed, humanoid.AutoRotate
-	local boost = speed * move.SpeedMultiplier
-	humanoid.WalkSpeed = boost
+	local rotate = humanoid.AutoRotate
+	local cancelBoost = Effects:SpeedBoost(humanoid, move.SpeedMultiplier, move.Duration)
 	humanoid.AutoRotate = false
 	local attachment = Instance.new("Attachment")
 	attachment.Name = "SpinAxis"
@@ -28,9 +28,7 @@ function SwordSpin.start(character: Model, tool: Tool, humanoid: Humanoid, root:
 		if root.Parent then
 			root.AssemblyAngularVelocity *= Vector3.new(1, 0, 1)
 		end
-		if humanoid.WalkSpeed == boost then
-			humanoid.WalkSpeed = speed
-		end
+		cancelBoost()
 		humanoid.AutoRotate = rotate
 		onEnd()
 	end

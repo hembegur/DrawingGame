@@ -1,7 +1,5 @@
 --!strict
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local clips = ReplicatedStorage.Animations.Sword
 local slashes = { "SlashAnim1", "SlashAnim2" }
 
 local Animations = {}
@@ -15,7 +13,7 @@ export type Animations = typeof(setmetatable({} :: {
 
 -- Only the owning client plays tracks on the character's replicated Animator.
 -- Reuse them across equips and casts for the lifetime of the character.
-function Animations.new(animator: Animator): Animations
+function Animations.new(animator: Animator, clips: Instance): Animations
 	local tracks: { [string]: AnimationTrack } = {}
 	for _, clip in clips:GetChildren() do
 		if not clip:IsA("Animation") then continue end

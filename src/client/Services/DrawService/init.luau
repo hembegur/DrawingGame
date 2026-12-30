@@ -20,7 +20,8 @@ export type DrawService = typeof(setmetatable(
 		_mode: View.Mode,
 		_crop: Outline.Crop?,
 		_previewItem: Cutout.Item?,
-		_saved: boolean,
+		_saved: { [string]: boolean },
+		_extras: { [string]: Cutout.Artwork },
 		_length: number,
 		_angle: number,
 		_sideAngle: number,
@@ -40,10 +41,11 @@ function DrawService.new(weapons: WeaponService.WeaponService): DrawService
 	local view = View.new()
 	local self = setmetatable({
 		_weapons = weapons,
-		_mode = "Draw" :: View.Mode,
+		_mode = "Choose" :: View.Mode,
 		_crop = nil,
 		_previewItem = nil,
-		_saved = false,
+		_saved = {} :: { [string]: boolean },
+		_extras = {} :: { [string]: Cutout.Artwork },
 		_length = 4,
 		_angle = 0,
 		_sideAngle = 0,
@@ -83,7 +85,7 @@ function DrawService._show(self: DrawService, mode: View.Mode)
 	self._editor:Finish()
 	self._painting:Deselect()
 	self._mode = mode
-	self._view:Show(mode, self._saved)
+	self._view:Show(mode, self._saved[self._view.Weapon] == true)
 	if self._touchControls ~= nil then
 		GuiService.TouchControlsEnabled = mode == "Hold" and self._touchControls
 	end
@@ -99,6 +101,28 @@ function DrawService._notice(self: DrawService, message: string)
 			label.Visible = false
 		end
 	end)
+end
+
+function DrawService._page(self: DrawService, name: string): boolean
+	local view, painting = self._view, self._painting
+	if name == view.Page then return true end
+	painting:Deselect()
+	painting:Flush()
+	if view.Page == "Arrow" or view.Page == "Trap" then
+		local crop = Outline.crop(painting.Image)
+		self._extras[view.Page] = if crop then {
+			Size = crop.Size,
+			Pixels = painting.Image:ReadPixelsBuffer(crop.Origin, crop.Size),
+		} else nil
+	end
+	if not painting:Switch(name) then
+		self:_notice("Not enough memory to open that drawing.")
+		return false
+	end
+	view.Canvas.ImageContent = Content.fromObject(painting.Image)
+	view.Page = name
+	self._crop = nil
+	return true
 end
 
 function DrawService._discardPreview(self: DrawService)
@@ -166,18 +190,20 @@ function DrawService._submit(self: DrawService)
 	local caption = button.Text
 	button.Text = "Sharing…"
 	local ok, accepted, message = pcall(function()
-		return ReplicatedStorage.SubmitDrawing:InvokeServer(character, item.Drawing)
+		local weapon = self._view.Weapon
+		local extras = if weapon == "Crossbow" then self._extras else {}
+		return ReplicatedStorage.SubmitDrawing:InvokeServer(character, item.Drawing, weapon, extras.Arrow, extras.Trap)
 	end)
 	self._busy = false
 	if self._destroyed or self._previewItem ~= item or Players.LocalPlayer.Character ~= character then return end
 	button.Text = caption
 	if not ok or not accepted then
-		self:_notice(message or "Couldn't share the sword. Try again.")
+		self:_notice(message or "Couldn't share the weapon. Try again.")
 		return
 	end
 	self:_discardPreview()
-	self._saved = true
-	self._weapons:Equip()
+	self._saved[self._view.Weapon] = true
+	self._weapons:Equip(self._view.Weapon)
 	self:_show("Hold")
 end
 
@@ -203,7 +229,31 @@ function DrawService.Start(self: DrawService)
 		end)
 	end
 
+	for _, name in { "Sword", "Crossbow" } do
+		action(view.Inventory.Panel[name], function()
+			if not self:_page(name) then return end
+			view.Weapon = name
+			self:_show("Draw")
+			if name == "Crossbow" then self:_notice("Leave Arrow or Trap blank to use the default.") end
+		end)
+	end
+	action(view.Tabs.Weapons, function()
+		self:_show("Choose")
+	end)
+	for _, tab in { "Main", "Arrow", "Trap" } do
+		action(view.Tabs[tab], function()
+			if not self:_page(if tab == "Main" then view.Weapon else tab) then return end
+			self:_show("Draw")
+			if tab == "Arrow" then
+				self:_notice("Draw the arrow pointing up, or leave blank for the default.")
+			elseif tab == "Trap" then
+				self:_notice("Draw the trap from above, or leave blank for the default.")
+			end
+		end)
+	end
 	action(view.Create, function()
+		if not self:_page(view.Weapon) then return end
+		self:_show("Draw")
 		painting:Deselect()
 		painting:Flush()
 		self._crop = Outline.crop(painting.Image)
@@ -223,8 +273,8 @@ function DrawService.Start(self: DrawService)
 		end
 	end)
 	action(view.Hold, function()
-		if self._saved and Players.LocalPlayer.Character then
-			self._weapons:Equip()
+		if self._saved[view.Weapon] and Players.LocalPlayer.Character then
+			self._weapons:Equip(self._view.Weapon)
 			self:_show("Hold")
 		end
 	end)
@@ -246,9 +296,9 @@ function DrawService.Start(self: DrawService)
 	table.insert(
 		connections,
 		Players.LocalPlayer.CharacterRemoving:Connect(function()
-			self._saved = false
+			table.clear(self._saved)
 			self:_discardPreview()
-			self:_show("Draw")
+			self:_show("Choose")
 		end)
 	)
 

@@ -9,10 +9,9 @@ local Cutout = {}
 local DEPTH = 0.1
 
 -- A snapshot contains only the visible crop and the player's cosmetic choices.
-export type Drawing = {
-	Size: Vector2,
+export type Artwork = { Size: Vector2, Pixels: buffer }
+export type Drawing = Artwork & {
 	Grip: Vector2,
-	Pixels: buffer,
 	Length: number,
 	Angle: number,
 	SideAngle: number,
@@ -162,6 +161,19 @@ end
 
 function Cutout.preview(drawing: Drawing): (Item?, string?)
 	return build(drawing, false)
+end
+
+function Cutout.bakeImage(art: Artwork): Content?
+	if not Outline.isCropped(art.Pixels, art.Size) then return nil end
+	local image = AssetService:CreateEditableImage({ Size = art.Size })
+	if not image then return nil end
+	local ok, result = pcall(function()
+		image:WritePixelsBuffer(Vector2.zero, art.Size, art.Pixels)
+		return content(image, true)
+	end)
+	image:Destroy()
+	if not ok then return nil end
+	return result
 end
 
 function Cutout.bake(drawing: Drawing): (Tool?, string?)

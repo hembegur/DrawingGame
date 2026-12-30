@@ -1,8 +1,6 @@
 --!strict
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local move = require(ReplicatedStorage.Shared.Sword).Slash
-local Animations = require(script.Parent.Parent.Animations)
+local Animations = require(script.Parent.Parent.Parent.Animations)
 local VFX = require(script.Parent.Parent.SwordVFX)
 
 local FocusedSlash = {}
@@ -11,8 +9,9 @@ function FocusedSlash.play(animations: Animations.Animations?, origin: CFrame, l
 	if animations then
 		animations:Play("FocusedSlashAnim")
 	end
-	VFX.swing(origin * CFrame.new(0, 0, -2) * CFrame.Angles(0, 0, 0.16))
-	VFX.focusedSlash(origin, length, elapsed, move.Speed)
+	local vertical = origin * CFrame.Angles(0, 0, math.pi / 2)
+	VFX.swing(vertical * CFrame.new(0, 0, -2))
+	VFX.focusedSlash(vertical, length, elapsed)
 end
 
 return FocusedSlash

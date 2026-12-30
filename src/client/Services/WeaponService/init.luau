@@ -5,45 +5,29 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Sword = require(script.Weapons.Sword)
-local moveset = require(ReplicatedStorage.Shared.Sword)
+local Crossbow = require(script.Weapons.Crossbow)
+local swordMoves = require(ReplicatedStorage.Shared.Sword)
+local bowMoves = require(ReplicatedStorage.Shared.Crossbow)
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage.SwordAction
 local WeaponService = {}
 WeaponService.__index = WeaponService
 
-type Action = "M1" | "Spin" | "Slash"
-local actions: { Action } = { "M1", "Spin", "Slash" }
-local keys = { M1 = "M1", Spin = "Q", Slash = "E" }
+local keys = { "M1", "Q", "E" }
+local swordActions = { "M1", "Spin", "Slash" }
+local bowActions = { "Shoot", "Retreat", "Trap" }
 
-local function buildHud()
-	local screen = Instance.new("ScreenGui")
-	screen.Name = "SwordControls"
-	screen.ResetOnSpawn = false
-	screen.Enabled = false
-	local buttons: { [string]: TextButton } = {}
-	for i, action in actions do
-		local button = Instance.new("TextButton")
-		button.Name = action
-		button.Size = UDim2.fromOffset(150, 41)
-		button.AnchorPoint = Vector2.new(1, 0.5)
-		button.Position = UDim2.new(1, -14, 0.5, (i - 2) * 47)
-		button.Font = Enum.Font.GothamBold
-		button.TextSize = 14
-		button.TextColor3 = Color3.new(1, 1, 1)
-		button.BackgroundColor3 = Color3.fromHex("302C56")
-		button.Parent = screen
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 12)
-		corner.Parent = button
-		buttons[action] = button
-	end
-	return screen, buttons
+local function stunned(): boolean
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return humanoid ~= nil and humanoid:GetAttribute("StunUntil") ~= nil
 end
 
 export type WeaponService = typeof(setmetatable({} :: {
-	_screen: ScreenGui,
-	_buttons: { [string]: TextButton },
+	_buttons: Frame,
+	_name: string,
+	_bow: Crossbow.Crossbow,
 	_context: InputContext,
 	_holding: boolean,
 	_active: Tool?,
@@ -53,12 +37,13 @@ export type WeaponService = typeof(setmetatable({} :: {
 }, WeaponService))
 
 function WeaponService.new(): WeaponService
-	local screen, buttons = buildHud()
+	local buttons = player:WaitForChild("PlayerGui"):WaitForChild("WeaponHUD").Right.Actions
 	local context = Instance.new("InputContext")
-	context.Name = "SwordInputs"
+	context.Name = "WeaponInputs"
 	context.Enabled = false
 	return setmetatable({
-		_screen = screen,
+		_name = "Sword",
+		_bow = Crossbow.new(),
 		_buttons = buttons,
 		_context = context,
 		_holding = false,
@@ -69,50 +54,65 @@ function WeaponService.new(): WeaponService
 	}, WeaponService)
 end
 
-function WeaponService._attack(self: WeaponService, action: Action)
+function WeaponService._attack(self: WeaponService, slot: number, pointer: boolean?)
 	local now = workspace:GetServerTimeNow()
-	if not self._active or self._active.Parent ~= player.Character or UserInputService:GetFocusedTextBox() then return end
-	if self._sword:Remaining(action, now) > 0 then return end
-	remote:FireServer(action)
+	local character = player.Character
+	if not character or not self._active or self._active.Parent ~= character then return end
+	if stunned() or UserInputService:GetFocusedTextBox() then return end
+	local bow = self._name == "Crossbow"
+	local action = if bow then bowActions[slot] else swordActions[slot]
+	local remaining = if bow then self._bow:Remaining(action, now) else self._sword:Remaining(action, now)
+	if remaining > 0 then return end
+	remote:FireServer(action, if action == "Shoot" then Crossbow.aim(character, pointer == true) else nil)
 end
 
 function WeaponService._refresh(self: WeaponService)
 	local now = workspace:GetServerTimeNow()
-	for _, action in actions do
-		local remaining = self._sword:Remaining(action, now)
-		local button = self._buttons[action]
-		local label = if remaining > 0 then string.format("%.1f", remaining) else keys[action]
-		button.Text = `{label}   {moveset.Moves[action].Name}`
-		button.BackgroundColor3 = if remaining > 0 then Color3.fromHex("625F75")
-			elseif action == "M1" then Color3.fromHex("302C56") else Color3.fromHex("6551D9")
+	local bow = self._name == "Crossbow"
+	local actions = if bow then bowActions else swordActions
+	local moveset = if bow then bowMoves else swordMoves
+	local blocked = stunned()
+	for i, action in actions do
+		local remaining = if bow then self._bow:Remaining(action, now) else self._sword:Remaining(action, now)
+		local button = self._buttons[keys[i]] :: TextButton
+		local label = if remaining > 0 then string.format("%.1f", remaining) else keys[i]
+		button.Text = label .. "   " .. moveset.Moves[action].Name
+		button.BackgroundColor3 = if blocked or remaining > 0 then Color3.fromHex("625F75")
+			elseif i == 1 then Color3.fromHex("302C56") else Color3.fromHex("6551D9")
 	end
 end
 
 function WeaponService._deactivate(self: WeaponService)
 	self._active = nil
 	self._sword:Stow()
-	self._screen.Enabled = false
+	self._bow:Stow()
+	self._buttons.Visible = false
 	self._context.Enabled = false
 end
 
-function WeaponService.Equip(self: WeaponService)
+function WeaponService.Equip(self: WeaponService, name: string)
 	local character = player.Character
 	if not character or self._holding then return end
 	self._holding = true
+	self._name = name
 	local function attach()
 		if self._active or not self._holding then return end
-		local tool = character:FindFirstChild("Sword")
+		local tool = character:FindFirstChild(name)
 		if not tool or not tool:IsA("Tool") or not tool:GetAttribute("DrawingWeapon") then return end
 		local handle = tool:FindFirstChild("Handle")
 		if not handle or not handle:IsA("BasePart") then return end
 		self._active = tool
-		self._sword:Equip(character)
+		if name == "Crossbow" then
+			self._bow:Equip(character)
+		else
+			self._sword:Equip(character)
+		end
 		self:_refresh()
-		self._screen.Enabled = true
+		self._buttons.Visible = true
 		self._context.Enabled = true
 	end
 	table.insert(self._equipConnections, character.DescendantAdded:Connect(function(child)
-		if child.Name == "Sword" or child.Name == "Handle" then
+		if child.Name == name or child.Name == "Handle" then
 			attach()
 		end
 	end))
@@ -121,7 +121,7 @@ function WeaponService.Equip(self: WeaponService)
 			self:_deactivate()
 		end
 	end))
-	remote:FireServer("Equip")
+	remote:FireServer("Equip", self._name)
 	attach()
 end
 
@@ -138,9 +138,9 @@ function WeaponService.Stow(self: WeaponService)
 end
 
 function WeaponService.Start(self: WeaponService)
-	local function bind(action: Action, codes: { Enum.KeyCode })
+	local function bind(slot: number, codes: { Enum.KeyCode })
 		local input = Instance.new("InputAction")
-		input.Name = action
+		input.Name = keys[slot]
 		input.Type = Enum.InputActionType.Bool
 		for _, code in codes do
 			local binding = Instance.new("InputBinding")
@@ -148,26 +148,25 @@ function WeaponService.Start(self: WeaponService)
 			binding.Parent = input
 		end
 		input.Pressed:Connect(function()
-			self:_attack(action)
+			self:_attack(slot)
 		end)
 		input.Parent = self._context
 	end
-	bind("M1", { Enum.KeyCode.ButtonR2 })
-	bind("Spin", { Enum.KeyCode.Q, Enum.KeyCode.ButtonX })
-	bind("Slash", { Enum.KeyCode.E, Enum.KeyCode.ButtonY })
-	for _, action in actions do
-		self._buttons[action].Activated:Connect(function()
-			self:_attack(action)
-		end)
+	bind(1, { Enum.KeyCode.ButtonR2 })
+	bind(2, { Enum.KeyCode.Q, Enum.KeyCode.ButtonX })
+	bind(3, { Enum.KeyCode.E, Enum.KeyCode.ButtonY })
+	for slot, key in keys do
+		table.insert(self._connections, self._buttons[key].Activated:Connect(function()
+			self:_attack(slot)
+		end))
 	end
 	self._context.Parent = ReplicatedStorage
-	self._screen.Parent = player:WaitForChild("PlayerGui")
 	local function connect(connection: RBXScriptConnection)
 		table.insert(self._connections, connection)
 	end
 	connect(UserInputService.InputBegan:Connect(function(input, processed)
 		if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
-			self:_attack("M1")
+			self:_attack(1, true)
 		end
 	end))
 	connect(remote.OnClientEvent:Connect(function(action, character, started, origin, length)
@@ -175,9 +174,11 @@ function WeaponService.Start(self: WeaponService)
 		if action == "EquipRetry" then
 			task.delay(math.max(0, started - workspace:GetServerTimeNow()) + 0.05, function()
 				if self._holding and not self._active and player.Character == character then
-					remote:FireServer("Equip")
+					remote:FireServer("Equip", self._name)
 				end
 			end)
+		elseif bowMoves.Moves[action] or action == "Volley" then
+			self._bow:Play(action, character, started)
 		elseif action == "SpinEnd" then
 			self._sword:EndSpin(character)
 		else
@@ -194,6 +195,7 @@ function WeaponService.Start(self: WeaponService)
 	connect(player.CharacterRemoving:Connect(function()
 		self:Stow()
 		self._sword:Reset()
+		self._bow:Reset()
 	end))
 end
 
@@ -203,7 +205,7 @@ function WeaponService.Destroy(self: WeaponService)
 		connection:Disconnect()
 	end
 	self._sword:Destroy()
-	self._screen:Destroy()
+	self._bow:Reset()
 	self._context:Destroy()
 end
 
