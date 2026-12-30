@@ -9,7 +9,7 @@ local FocusedSlash = {}
 
 function FocusedSlash.play(animations: Animations.Animations?, origin: CFrame, length: number, elapsed: number)
 	if animations then
-		animations:Play("ThrustAnim")
+		animations:Play("FocusedSlashAnim")
 	end
 	VFX.swing(origin * CFrame.new(0, 0, -2) * CFrame.Angles(0, 0, 0.16))
 	VFX.focusedSlash(origin, length, elapsed, move.Speed)

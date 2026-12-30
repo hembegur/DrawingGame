@@ -1,5 +1,6 @@
 --!strict
 
+local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 -- EZ-Hitbox 4 reads this once at require time.
@@ -14,6 +15,23 @@ end
 local Hitbox = require(ReplicatedStorage.Packages.Hitbox)
 
 local Hits = { new = Hitbox.new }
+
+-- Adornments follow the query without adding any parts to physics or raycasts.
+local function show(volume: HandleAdornment, anchor: BasePart, offset: CFrame)
+	volume.Name = "SwordHitbox"
+	volume.Adornee = anchor
+	volume.CFrame = offset
+	volume.Color3 = Color3.fromRGB(255, 76, 100)
+	volume.Transparency = 0.78
+	volume.Parent = anchor
+end
+
+function Hits.box(anchor: BasePart, offset: CFrame, size: Vector3): BoxHandleAdornment
+	local box = Instance.new("BoxHandleAdornment")
+	box.Size = size
+	show(box, anchor, offset)
+	return box
+end
 
 -- Pierce characters and accessories, but stop at solid world geometry.
 function Hits.obstruction(attacker: Model, frame: CFrame, travel: Vector3, shape: Vector3?): number
@@ -50,10 +68,15 @@ function Hits.damage(parts: { BasePart | Model }, attacker: Model, origin: Vecto
 	end
 end
 
-function Hits.pulse(attacker: Model, origin: Vector3, frame: CFrame, size: number | Vector3, amount: number)
+function Hits.pulse(attacker: Model, origin: Vector3, radius: number, amount: number)
+	local frame = CFrame.new(origin)
+	local sphere = Instance.new("SphereHandleAdornment")
+	sphere.Radius = radius
+	show(sphere, workspace.Terrain, frame)
+	Debris:AddItem(sphere, 0.15)
 	local hitbox = Hitbox.new({
-		SizeOrPart = size,
-		SpatialOption = if typeof(size) == "number" then "InRadius" else "InBox",
+		SizeOrPart = radius,
+		SpatialOption = "InRadius",
 		InitialCframe = frame,
 		LookingFor = "Object",
 		Blacklist = { attacker },

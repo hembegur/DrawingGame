@@ -12,7 +12,7 @@ function SwordSpin.play(animations: Animations.Animations?, character: Model, el
 	local remaining = move.Duration - elapsed
 	if remaining <= 0 or not root or not root:IsA("BasePart") then return nil end
 	if animations then
-		animations:Play("OverheadAnim", move.Duration / move.Pulses, true)
+		animations:Play("SwordSpin", move.Duration / move.Pulses, true)
 	end
 	return VFX.spin(root, remaining)
 end

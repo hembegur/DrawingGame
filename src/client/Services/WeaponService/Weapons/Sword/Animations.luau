@@ -2,6 +2,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local clips = ReplicatedStorage.Animations.Sword
+local slashes = { "SlashAnim1", "SlashAnim2" }
 
 local Animations = {}
 Animations.__index = Animations
@@ -9,6 +10,7 @@ Animations.__index = Animations
 export type Animations = typeof(setmetatable({} :: {
 	_tracks: { [string]: AnimationTrack },
 	_action: AnimationTrack?,
+	_nextSlash: number,
 }, Animations))
 
 -- Only the owning client plays tracks on the character's replicated Animator.
@@ -21,7 +23,7 @@ function Animations.new(animator: Animator): Animations
 		track.Priority = if clip.Name == "IdleAnim" then Enum.AnimationPriority.Idle else Enum.AnimationPriority.Action
 		tracks[clip.Name] = track
 	end
-	return setmetatable({ _tracks = tracks, _action = nil }, Animations)
+	return setmetatable({ _tracks = tracks, _action = nil, _nextSlash = 1 }, Animations)
 end
 
 function Animations.StopAction(self: Animations)
@@ -32,7 +34,7 @@ function Animations.StopAction(self: Animations)
 end
 
 function Animations.StopSpin(self: Animations)
-	-- A delayed cancellation must not stop the next equip or strike.
+	-- A delayed cancellation must not stop the next strike.
 	if self._action and self._action.Looped then
 		self:StopAction()
 	end
@@ -48,21 +50,26 @@ function Animations.Play(self: Animations, name: string, duration: number?, loop
 	self._action = track
 end
 
+function Animations.PlayStrike(self: Animations)
+	self:Play(slashes[self._nextSlash])
+	self._nextSlash = self._nextSlash % #slashes + 1
+end
+
 function Animations.Equip(self: Animations)
+	self._nextSlash = 1
 	local idle = self._tracks.IdleAnim
 	if idle then
 		idle.Looped = true
 		idle:Play()
 	end
-	self:Play("EquipAnim")
 end
 
 function Animations.Stow(self: Animations)
+	self:StopAction()
 	local idle = self._tracks.IdleAnim
 	if idle then
 		idle:Stop()
 	end
-	self:Play("UnequipAnim")
 end
 
 function Animations.Destroy(self: Animations)

@@ -1,7 +1,18 @@
 --!strict
 
 -- Straight-alpha RGBA, in the same byte order as EditableImage.
-local Raster = {}
+local Raster = { MaxSize = Vector2.new(1024, 768) }
+
+-- Yield between batches of rows or edges so a large sword doesn't stall combat.
+function Raster.makeCheckpoint(): () -> ()
+	local start = os.clock()
+	return function()
+		if os.clock() - start >= 0.004 then
+			task.wait()
+			start = os.clock()
+		end
+	end
+end
 
 export type Brush = {
 	Tool: string,

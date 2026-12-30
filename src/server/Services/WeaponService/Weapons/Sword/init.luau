@@ -1,6 +1,7 @@
 --!strict
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Cutout = require(ReplicatedStorage.Shared.Drawing.Cutout)
 local Moveset = require(ReplicatedStorage.Shared.Sword)
 local Strike = require(script.Skills.Strike)
 local Spin = require(script.Skills.SwordSpin)
@@ -16,6 +17,9 @@ export type Sword = typeof(setmetatable({} :: {
 	_ready: { [string]: number },
 	_nextAttack: number,
 	_nextEquip: number,
+	_nextSubmit: number,
+	_building: boolean,
+	_destroyed: boolean,
 	_stopSpin: (() -> ())?,
 }, Sword))
 
@@ -26,11 +30,46 @@ function Sword.new(character: Model): Sword
 		_ready = {} :: { [string]: number },
 		_nextAttack = 0,
 		_nextEquip = 0,
+		_nextSubmit = 0,
+		_building = false,
+		_destroyed = false,
 		_stopSpin = nil,
 	}, Sword)
 end
 
+function Sword.Submit(self: Sword, drawing: Cutout.Drawing, humanoid: Humanoid): (boolean, string?)
+	local now = workspace:GetServerTimeNow()
+	if self._building or now < self._nextSubmit then
+		return false, "Wait a moment before sharing another sword."
+	end
+	self._building = true
+	self._nextSubmit = now + 2
+	local tool, message = Cutout.bake(drawing)
+	self._building = false
+	if not tool then return false, message end
+	-- Baking yields. Never install a late result on a dead or replaced character.
+	if self._destroyed or humanoid.Parent ~= self.Character or humanoid.Health <= 0 then
+		tool:Destroy()
+		return false, "Try again after respawning."
+	end
+
+	self:Stow()
+	if self._tool then self._tool:Destroy() end
+	tool.Name = "Sword"
+	tool:SetAttribute("DrawingWeapon", true)
+	tool.ToolTip = "Sword • Free"
+	tool.Unequipped:Connect(function()
+		if self._tool == tool and self._stopSpin then
+			self._stopSpin()
+		end
+	end)
+	self._tool = tool
+	return true, nil
+end
+
 function Sword.Equip(self: Sword, player: Player, humanoid: Humanoid, backpack: Backpack)
+	local tool = self._tool
+	if not tool or tool.Parent == self.Character then return end
 	local now = workspace:GetServerTimeNow()
 	if now < self._nextEquip then
 		remote:FireClient(player, "EquipRetry", self.Character, self._nextEquip)
@@ -38,34 +77,8 @@ function Sword.Equip(self: Sword, player: Player, humanoid: Humanoid, backpack: 
 	end
 	self._nextEquip = now + Moveset.Recovery
 
-	-- The client adds the artwork. The server only trusts this exact tool.
-	local tool = self._tool
-	if not tool then
-		tool = Instance.new("Tool")
-		tool.Name = "Sword"
-		tool:SetAttribute("DrawingWeapon", true)
-		tool.CanBeDropped = false
-		tool.ToolTip = "Sword • Free"
-		local handle = Instance.new("Part")
-		handle.Name = "Handle"
-		handle.Size = Vector3.one * 0.25
-		handle.Transparency = 1
-		handle.Massless = true
-		handle.CanCollide = false
-		handle.CanTouch = false
-		handle.CanQuery = false
-		handle.Parent = tool
-		tool.Unequipped:Connect(function()
-			if self._tool == tool and self._stopSpin then
-				self._stopSpin()
-			end
-		end)
-		self._tool = tool
-	end
-	if tool and tool.Parent ~= self.Character then
-		tool.Parent = backpack
-		humanoid:EquipTool(tool)
-	end
+	tool.Parent = backpack
+	humanoid:EquipTool(tool)
 end
 
 function Sword.Attack(self: Sword, action: string, humanoid: Humanoid, root: BasePart)
@@ -87,24 +100,28 @@ function Sword.Attack(self: Sword, action: string, humanoid: Humanoid, root: Bas
 	elseif action == "Slash" then
 		range = Slash.cast(self.Character, origin)
 	elseif action == "M1" then
-		Strike.cast(self.Character, origin)
+		Strike.cast(self.Character, tool, humanoid, root, now)
 	end
 	remote:FireAllClients(action, self.Character, now, origin, range)
 end
 
--- Stowing cancels a spin, but the character retains its cooldowns.
+-- Keep one server snapshot for Hold without rebuilding or uploading it again.
 function Sword.Stow(self: Sword)
 	if self._stopSpin then
 		self._stopSpin()
 	end
 	if self._tool then
-		self._tool:Destroy()
-		self._tool = nil
+		self._tool.Parent = nil
 	end
 end
 
 function Sword.Destroy(self: Sword)
+	self._destroyed = true
 	self:Stow()
+	if self._tool then
+		self._tool:Destroy()
+		self._tool = nil
+	end
 	table.clear(self._ready)
 end
 

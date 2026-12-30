@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- Work in cropped pixel coordinates. Marching squares follows both the outside
 -- of the ink and the cutouts inside it, even for several disconnected strokes.
@@ -9,6 +10,20 @@ local MAX_WALLS = 10000 -- Two triangles per wall, 20,000 per EditableMesh.
 -- Treat every visible pixel as ink, including a single soft airbrush dab.
 local function hasInk(pixels: buffer, index: number): boolean
 	return buffer.readu8(pixels, index * 4 + 3) > 0
+end
+
+-- The mesh bounds come from the ink, but the two faces use the entire crop.
+-- Check just the perimeter to reject blank or padded submissions before baking.
+function Outline.isCropped(pixels: buffer, size: Vector2): boolean
+	local w, h = size.X, size.Y
+	local function touches(start: number, step: number, count: number): boolean
+		for i = 0, count - 1 do
+			if hasInk(pixels, start + step * i) then return true end
+		end
+		return false
+	end
+	return touches(0, 1, w) and touches(w * (h - 1), 1, w)
+		and touches(0, w, h) and touches(w - 1, w, h)
 end
 
 export type Crop = { Origin: Vector2, Size: Vector2, Grip: Vector2 }
@@ -51,12 +66,14 @@ end
 
 -- Each segment runs with ink on its right. Diagonally touching pixels have
 -- separate boundaries. The empty border closes strokes at the canvas edges.
-local function trace(pixels: buffer, width: number, height: number): { [number]: number }
+local function trace(pixels: buffer, width: number, height: number, checkpoint: () -> ()): { [number]: number }?
 	local links: { [number]: number } = {}
+	local segments = 0
 	local stride = width + 2
 	local row = 2 * width + 1 -- Encode half-pixel coordinates as integer keys.
 	local mask = buffer.create(stride * (height + 2))
 	for y = 0, height - 1 do
+		checkpoint()
 		for x = 0, width - 1 do
 			if hasInk(pixels, y * width + x) then
 				buffer.writeu8(mask, (y + 1) * stride + x + 1, 1)
@@ -64,6 +81,7 @@ local function trace(pixels: buffer, width: number, height: number): { [number]:
 		end
 	end
 	for y = 0, height do
+		checkpoint()
 		for x = 0, width do
 			local p = y * stride + x
 			local code = buffer.readu8(mask, p) + 2 * buffer.readu8(mask, p + 1)
@@ -71,6 +89,9 @@ local function trace(pixels: buffer, width: number, height: number): { [number]:
 			if code == 0 or code == 15 then
 				continue
 			end
+			-- Bound memory before constructing a huge contour from noisy input.
+			segments += if code == 5 or code == 10 then 2 else 1
+			if segments > MAX_WALLS * 8 then return nil end
 			local center = 2 * (y * row + x)
 			local t, b, l, r = center - row, center + row, center - 1, center + 1
 			if code == 1 then links[t] = l
@@ -104,8 +125,9 @@ local function edgePixel(pixels: buffer, size: Vector2, point: Vector2): number
 	return buffer.readu32(pixels, 4 * (y * size.X + x))
 end
 
-local function collectArcs(pixels: buffer, size: Vector2): { { Vector2 } }?
-	local links = trace(pixels, size.X, size.Y)
+local function collectArcs(pixels: buffer, size: Vector2, checkpoint: () -> ()): { { Vector2 } }?
+	local links = trace(pixels, size.X, size.Y, checkpoint)
+	if not links then return nil end
 	local row = 2 * size.X + 1
 	local arcs: { { Vector2 } } = {}
 	local path: { Vector2 } = {}
@@ -157,6 +179,7 @@ local function collectArcs(pixels: buffer, size: Vector2): { { Vector2 } }?
 				or (prev.Y ~= pt.Y and (pt.Y == 0 or pt.Y == size.Y))
 			prev = pt
 			if #path > 1 and (#path >= 65 or bound) then
+				checkpoint()
 				if not emit(1, #path) then return nil end
 				samples[1] = samples[#path]
 				table.clear(path)
@@ -168,6 +191,7 @@ local function collectArcs(pixels: buffer, size: Vector2): { { Vector2 } }?
 		until key == start
 		table.insert(path, Vector2.new(start % row, math.floor(start / row)) / 2)
 		samples[#path] = edgePixel(pixels, size, path[#path])
+		checkpoint()
 		if not emit(1, #path) then return nil end
 	end
 	return arcs
@@ -175,8 +199,9 @@ end
 
 export type EdgeColors = { [number]: number } -- Packed RGBA to mesh color ID.
 
-function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, depth: number): EdgeColors?
-	local arcs = collectArcs(pixels, size)
+function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, depth: number, edge: Color3?): EdgeColors?
+	local checkpoint = Raster.makeCheckpoint()
+	local arcs = collectArcs(pixels, size, checkpoint)
 	if not arcs or #arcs == 0 then return nil end
 	local scale = 4 / math.max(size.X, size.Y)
 	local colors: EdgeColors = {}
@@ -184,7 +209,7 @@ function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, dept
 		local pixel = edgePixel(pixels, size, point)
 		local id = colors[pixel]
 		if not id then
-			id = mesh:AddColor(Raster.color(pixel), bit32.rshift(pixel, 24) / 255)
+			id = mesh:AddColor(edge or Raster.color(pixel), bit32.rshift(pixel, 24) / 255)
 			colors[pixel] = id
 		end
 		return id
@@ -209,6 +234,7 @@ function Outline.extrude(mesh: EditableMesh, pixels: buffer, size: Vector2, dept
 	local budget = math.min(changes, MAX_WALLS - #arcs)
 	local credit = 0
 	for _, arc in arcs do
+		checkpoint()
 		local a = arc[1]
 		for i = 2, #arc - 1 do
 			credit += budget

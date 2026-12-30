@@ -10,7 +10,7 @@ local Access = require(script.Parent.Access)
 local Painting = require(script.Parent.Painting)
 local View = require(script.Parent.View)
 local Palette = require(script.Parent.Palette)
-local Raster = require(script.Parent.Raster)
+local Raster = require(ReplicatedStorage.Shared.Drawing.Raster)
 
 local Editor = {}
 Editor.__index = Editor

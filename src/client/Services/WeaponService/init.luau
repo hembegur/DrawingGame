@@ -6,7 +6,6 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Sword = require(script.Weapons.Sword)
 local moveset = require(ReplicatedStorage.Shared.Sword)
-local Cutout = require(script.Parent.DrawService.Cutout)
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage.SwordAction
@@ -46,9 +45,8 @@ export type WeaponService = typeof(setmetatable({} :: {
 	_screen: ScreenGui,
 	_buttons: { [string]: TextButton },
 	_context: InputContext,
-	_item: Cutout.Item?,
+	_holding: boolean,
 	_active: Tool?,
-	_visual: MeshPart?,
 	_sword: Sword.Sword,
 	_connections: { RBXScriptConnection },
 	_equipConnections: { RBXScriptConnection },
@@ -63,9 +61,8 @@ function WeaponService.new(): WeaponService
 		_screen = screen,
 		_buttons = buttons,
 		_context = context,
-		_item = nil,
+		_holding = false,
 		_active = nil,
-		_visual = nil,
 		_sword = Sword.new(),
 		_connections = {} :: { RBXScriptConnection },
 		_equipConnections = {} :: { RBXScriptConnection },
@@ -96,39 +93,19 @@ function WeaponService._deactivate(self: WeaponService)
 	self._sword:Stow()
 	self._screen.Enabled = false
 	self._context.Enabled = false
-	if self._visual then
-		self._visual:Destroy()
-		self._visual = nil
-	end
 end
 
-function WeaponService.Equip(self: WeaponService, item: Cutout.Item)
+function WeaponService.Equip(self: WeaponService)
 	local character = player.Character
-	if not character then return end
-	if self._item then
-		self:Stow()
-	end
-	-- Replace the client preview with the server's Sword. Keep its image and
-	-- mesh alive in the saved snapshot so the player can reopen the editor.
-	item.Tool.Parent = nil
-	self._item = item
+	if not character or self._holding then return end
+	self._holding = true
 	local function attach()
-		if self._active or self._item ~= item then return end
+		if self._active or not self._holding then return end
 		local tool = character:FindFirstChild("Sword")
 		if not tool or not tool:IsA("Tool") or not tool:GetAttribute("DrawingWeapon") then return end
 		local handle = tool:FindFirstChild("Handle")
 		if not handle or not handle:IsA("BasePart") then return end
 		self._active = tool
-		local visual = item.Handle:Clone()
-		visual.Name = "Artwork"
-		visual.CFrame = handle.CFrame * item.Tool.Grip:Inverse()
-		local weld = Instance.new("Weld")
-		weld.Part0 = handle
-		weld.Part1 = visual
-		weld.C1 = item.Tool.Grip
-		weld.Parent = visual
-		self._visual = visual
-		visual.Parent = tool
 		self._sword:Equip(character)
 		self:_refresh()
 		self._screen.Enabled = true
@@ -154,10 +131,10 @@ function WeaponService.Stow(self: WeaponService)
 	end
 	table.clear(self._equipConnections)
 	self:_deactivate()
-	if self._item then
+	if self._holding then
 		remote:FireServer("Stow")
 	end
-	self._item = nil
+	self._holding = false
 end
 
 function WeaponService.Start(self: WeaponService)
@@ -197,7 +174,7 @@ function WeaponService.Start(self: WeaponService)
 		if not character then return end
 		if action == "EquipRetry" then
 			task.delay(math.max(0, started - workspace:GetServerTimeNow()) + 0.05, function()
-				if self._item and not self._active and player.Character == character then
+				if self._holding and not self._active and player.Character == character then
 					remote:FireServer("Equip")
 				end
 			end)

@@ -220,7 +220,7 @@ local function layoutHeader(self, width, height)
 		end
 		place(header.Zoom, if tiny then 132 else 158)
 	else
-		place(self.Proceed, if tiny then 76 else 106)
+		place(self.Proceed, if self.Mode == "Preview" then 132 elseif tiny then 76 else 106)
 		place(self.Back, if tiny then 56 else 80)
 	end
 	header.Logo.Visible = draw and right > 218
@@ -390,7 +390,7 @@ function View:Show(mode: Mode, saved: boolean)
 	end
 	self.Hold.Visible = draw and saved
 	self.Back.Visible, self.Proceed.Visible = not draw, not draw
-	self.Proceed.Text = if preview then "Equip" else "Preview"
+	self.Proceed.Text = if preview then "Share & Equip" else "Preview"
 	self.Marker.Visible = mode == "Grip"
 	root.Stage.Visible = not preview
 	root.BackgroundTransparency = if preview then 1 else 0

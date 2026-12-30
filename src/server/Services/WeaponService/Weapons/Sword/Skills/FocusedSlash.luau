@@ -9,8 +9,11 @@ local FocusedSlash = {}
 
 function FocusedSlash.cast(attacker: Model, origin: CFrame): number
 	local move = Sword.Slash
-	local length = Hits.obstruction(attacker, origin, origin.LookVector * move.Range, Vector3.new(move.Width, move.Height, 0.1))
-	if length <= 0 then return 0 end
+	local length =
+		Hits.obstruction(attacker, origin, origin.LookVector * move.Range, Vector3.new(move.Width, move.Height, 0.1))
+	if length <= 0 then
+		return 0
+	end
 
 	-- Sweep the entire distance traveled since the previous frame. The same
 	-- Humanoid may overlap many segments and limbs but takes one hit per cast.
@@ -21,18 +24,23 @@ function FocusedSlash.cast(attacker: Model, origin: CFrame): number
 		Blacklist = { attacker },
 	})
 	local seen: Hits.Victims = {}
+	local volume = Hits.box(workspace.Terrain, origin, Vector3.new(move.Width, move.Height, 0))
 	local previous = 0
 	local connection: RBXScriptConnection
 	connection = RunService.Heartbeat:Connect(function(dt)
 		local distance = math.min(length, previous + move.Speed * dt)
 		if distance > previous then
-			hitbox.Size = Vector3.new(move.Width, move.Height, distance - previous)
-			hitbox:SetCFrame(origin * CFrame.new(0, 0, -(previous + distance) / 2))
+			local size = Vector3.new(move.Width, move.Height, distance - previous)
+			local frame = origin * CFrame.new(0, 0, -(previous + distance) / 2)
+			hitbox.Size = size
+			hitbox:SetCFrame(frame)
+			volume.Size, volume.CFrame = size, frame
 			Hits.damage(hitbox:GetParts(), attacker, origin.Position, move.Damage, seen)
 			previous = distance
 		end
 		if previous >= length then
 			connection:Disconnect()
+			volume:Destroy()
 			hitbox:Destroy()
 		end
 	end)

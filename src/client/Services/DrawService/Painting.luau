@@ -1,14 +1,15 @@
 --!strict
 
 local AssetService = game:GetService("AssetService")
-local Raster = require(script.Parent.Raster)
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Raster = require(ReplicatedStorage.Shared.Drawing.Raster)
 
 local Painting = {}
 Painting.__index = Painting
 
 local HISTORY_LIMIT = 6
 local NORMAL = Vector2.new(768, 576)
-local MAXIMUM = Vector2.new(1024, 768)
+local MAXIMUM = Raster.MaxSize
 
 type Layer = { Name: string, Visible: boolean, Pixels: buffer? }
 type State = { Layers: { Layer }, Active: number }

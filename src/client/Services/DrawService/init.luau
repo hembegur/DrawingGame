@@ -2,10 +2,11 @@
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local WeaponService = require(script.Parent.WeaponService)
-local Cutout = require(script.Cutout)
-local Outline = require(script.Outline)
+local Cutout = require(ReplicatedStorage.Shared.Drawing.Cutout)
+local Outline = require(ReplicatedStorage.Shared.Drawing.Outline)
 local Editor = require(script.Editor)
 local Painting = require(script.Painting)
 local View = require(script.View)
@@ -19,7 +20,7 @@ export type DrawService = typeof(setmetatable(
 		_mode: View.Mode,
 		_crop: Outline.Crop?,
 		_previewItem: Cutout.Item?,
-		_saved: Cutout.Item?,
+		_saved: boolean,
 		_length: number,
 		_angle: number,
 		_sideAngle: number,
@@ -42,7 +43,7 @@ function DrawService.new(weapons: WeaponService.WeaponService): DrawService
 		_mode = "Draw" :: View.Mode,
 		_crop = nil,
 		_previewItem = nil,
-		_saved = nil,
+		_saved = false,
 		_length = 4,
 		_angle = 0,
 		_sideAngle = 0,
@@ -72,7 +73,7 @@ function DrawService._refresh(self: DrawService)
 			local position = (crop.Origin + crop.Grip) / self._painting.Image.Size
 			view.Marker.Position = UDim2.fromScale(position.X, position.Y)
 			if self._previewItem and self._mode == "Preview" then
-				Cutout.adjust(self._previewItem, crop, self._length, self._angle, self._sideAngle, self._edge)
+				Cutout.adjust(self._previewItem, self._length, self._angle, self._sideAngle, self._edge)
 			end
 		end
 	end
@@ -82,7 +83,7 @@ function DrawService._show(self: DrawService, mode: View.Mode)
 	self._editor:Finish()
 	self._painting:Deselect()
 	self._mode = mode
-	self._view:Show(mode, self._saved ~= nil)
+	self._view:Show(mode, self._saved)
 	if self._touchControls ~= nil then
 		GuiService.TouchControlsEnabled = mode == "Hold" and self._touchControls
 	end
@@ -100,11 +101,7 @@ function DrawService._notice(self: DrawService, message: string)
 	end)
 end
 
-function DrawService._discard(self: DrawService, includeSaved: boolean)
-	if includeSaved and self._saved then
-		Cutout.destroy(self._saved)
-		self._saved = nil
-	end
+function DrawService._discardPreview(self: DrawService)
 	if self._previewItem then
 		Cutout.destroy(self._previewItem)
 		self._previewItem = nil
@@ -128,7 +125,15 @@ function DrawService._preview(self: DrawService)
 	self._busy = true
 	local previewText = self._view.Proceed.Text
 	self._view.Proceed.Text = "Building…"
-	local item, message = Cutout.create(self._painting.Image, crop)
+	local item, message = Cutout.preview({
+		Size = crop.Size,
+		Grip = crop.Grip,
+		Pixels = self._painting.Image:ReadPixelsBuffer(crop.Origin, crop.Size),
+		Length = self._length,
+		Angle = self._angle,
+		SideAngle = self._sideAngle,
+		Edge = self._edge,
+	})
 	self._busy = false
 	if self._destroyed then
 		if item then
@@ -151,6 +156,29 @@ function DrawService._preview(self: DrawService)
 	self:_show("Preview")
 	item.Tool.Parent = backpack
 	humanoid:EquipTool(item.Tool)
+end
+
+function DrawService._submit(self: DrawService)
+	local item, character = self._previewItem, Players.LocalPlayer.Character
+	if not item or not character then return end
+	self._busy = true
+	local button = self._view.Proceed
+	local caption = button.Text
+	button.Text = "Sharing…"
+	local ok, accepted, message = pcall(function()
+		return ReplicatedStorage.SubmitDrawing:InvokeServer(character, item.Drawing)
+	end)
+	self._busy = false
+	if self._destroyed or self._previewItem ~= item or Players.LocalPlayer.Character ~= character then return end
+	button.Text = caption
+	if not ok or not accepted then
+		self:_notice(message or "Couldn't share the sword. Try again.")
+		return
+	end
+	self:_discardPreview()
+	self._saved = true
+	self._weapons:Equip()
+	self:_show("Hold")
 end
 
 function DrawService.Start(self: DrawService)
@@ -188,30 +216,23 @@ function DrawService.Start(self: DrawService)
 	end)
 	action(view.Back, function()
 		if self._mode == "Preview" then
-			self:_discard(false)
+			self:_discardPreview()
 			self:_show("Grip")
 		else
 			self:_show("Draw")
 		end
 	end)
-	local function hold()
-		local item = self._saved
-		if item and Players.LocalPlayer.Character then
-			self._weapons:Equip(item)
+	action(view.Hold, function()
+		if self._saved and Players.LocalPlayer.Character then
+			self._weapons:Equip()
 			self:_show("Hold")
 		end
-	end
-	action(view.Hold, hold)
+	end)
 	action(view.Proceed, function()
 		if self._mode == "Grip" then
 			self:_preview()
-		elseif self._previewItem then
-			if self._saved then
-				Cutout.destroy(self._saved)
-			end
-			self._saved = self._previewItem
-			self._previewItem = nil
-			hold()
+		elseif self._mode == "Preview" then
+			self:_submit()
 		end
 	end)
 	action(view.Reopen, function()
@@ -225,7 +246,8 @@ function DrawService.Start(self: DrawService)
 	table.insert(
 		connections,
 		Players.LocalPlayer.CharacterRemoving:Connect(function()
-			self:_discard(true)
+			self._saved = false
+			self:_discardPreview()
 			self:_show("Draw")
 		end)
 	)
@@ -244,6 +266,7 @@ function DrawService.Start(self: DrawService)
 		crop.Grip = Vector2.new(math.clamp(p.X, 0, crop.Size.X), math.clamp(p.Y, 0, crop.Size.Y))
 		self:_refresh()
 	end, function(control: TextButton, degrees: number)
+		if self._busy then return end
 		if control == view.Rotate then
 			self._angle = degrees
 		else
@@ -269,7 +292,7 @@ function DrawService.Destroy(self: DrawService)
 		self._touchControls = nil
 	end
 	self._destroyed = true
-	self:_discard(true)
+	self:_discardPreview()
 	self._view.Screen:Destroy()
 	self._painting:Destroy()
 end
